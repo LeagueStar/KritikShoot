@@ -182,6 +182,7 @@ const WEAPON_TUNING = Object.freeze({
     spreadHalfAngle:      0.35,
     damageMult:           0.38,
     critRageDamageMult:   2,
+    fireRateMult:         1.35,
     velocitySpreadMin:    0.85,
     velocitySpreadRange:  0.3,
     bulletSizeNormal:     4,
@@ -191,6 +192,7 @@ const WEAPON_TUNING = Object.freeze({
   laser: {
     baseMultiplier:              1.4,
     critMultiplier:              1.8,
+    fireRateMult:                1.25,
     overchargedBeamBonusPerTier: 0.08,
     velocityMultiplier:          1.5,
     bulletSizeNormal:            7,
@@ -201,6 +203,7 @@ const WEAPON_TUNING = Object.freeze({
   default: {
     tripleShotSpreadAngle: 0.2,
     critRageDamageMult:    2,
+    fireRateMult:          1.0,
     bulletSizeNormal:      5,
     bulletSizeCrit:        7,
     maxPierce:             4,
@@ -1205,10 +1208,12 @@ class Bullet {
     this.active  = false;
     this.prevX   = 0;
     this.prevY   = 0;
+    this.isCrit  = false;
+    this._hitTargets = [];
     this._pooled = true;
   }
 
-  init(x, y, dx, dy, size, color, damage, isEnemy, piercing = false, maxPierce = 4, weaponType = "default") {
+  init(x, y, dx, dy, size, color, damage, isEnemy, piercing = false, maxPierce = 4, weaponType = "default", isCrit = false) {
     this.x        = x;
     this.y        = y;
     this.prevX    = x;
@@ -1223,7 +1228,13 @@ class Bullet {
     this.hitCount = 0;
     this.maxPierce = maxPierce;
     this.weaponType  = weaponType;
+    this.isCrit      = isCrit;
+    this._hitTargets.length = 0;
     this._ricocheted = false;
+    this._ricochetCount = 0;
+    this._ricochetBoosted = false;
+    this._corruptPierceGranted = false;
+    this._kineticBounced = false;
     this._forked     = false;
     this.active   = true;
   }
@@ -1326,6 +1337,8 @@ class Player {
     this._autoAimTarget = null;
     this._autoAimLockTimer = 0;
     this._lockedTarget = null;
+
+    this.health = this.maxHealth;
   }
 
   get hurtboxSize() { return this.game.input?.isMobile ? this.size * 0.8 : this.size; }
@@ -1341,7 +1354,10 @@ class Player {
     if (this.mods.corrosiveRounds)  d *= 0.9;
     return d;
   }
-  get shootDelay() { return Math.max(0.05, CONFIG.PLAYER_SHOOT_DELAY - (this.upgrades.fireRate * 0.02) - this.game.meta.getBonus("fireRate")); }
+  get shootDelay() {
+    const baseDelay = Math.max(0.05, CONFIG.PLAYER_SHOOT_DELAY - (this.upgrades.fireRate * 0.02) - this.game.meta.getBonus("fireRate"));
+    return baseDelay * (WEAPON_TUNING[this.weapon]?.fireRateMult || 1);
+  }
   get bulletSpd()  { return CONFIG.PLAYER_BULLET_SPEED + (this.upgrades.bulletSpeed * 30) + this.game.meta.getBonus("bulletSpeed"); }
   get critChance() {
     let c = this.upgrades.critChance * 0.05;
@@ -1493,7 +1509,9 @@ class Player {
         const target = this._findAutoAimTarget();
         if (target) return Math.atan2(target.y - this.y, target.x - this.x);
       }
-      return Math.atan2(input.mouseY - this.y, input.mouseX - this.x);
+      const mx = input.mouseX - (this.game._camLeadX || 0);
+      const my = input.mouseY - (this.game._camLeadY || 0);
+      return Math.atan2(my - this.y, mx - this.x);
     }
 
     // Mobile: right-stick vector overrides auto-aim immediately
@@ -1606,7 +1624,7 @@ class Player {
         b.init(this.x, this.y,
           Math.cos(ang) * this.bulletSpd * velMul,
           Math.sin(ang) * this.bulletSpd * velMul,
-          (isCrit ? T.bulletSizeCrit : T.bulletSizeNormal) * this.game.uiScale, color, dmg, false, false, T.maxPierce, "spread");
+          (isCrit ? T.bulletSizeCrit : T.bulletSizeNormal) * this.game.uiScale, color, dmg, false, false, T.maxPierce, "spread", isCrit);
         this.game.bullets.push(b);
         this.game.trailMgr.register(b, b.color);
       }
@@ -1629,7 +1647,7 @@ class Player {
       b.init(this.x, this.y,
         Math.cos(angle) * this.bulletSpd * T.velocityMultiplier,
         Math.sin(angle) * this.bulletSpd * T.velocityMultiplier,
-        (isCrit ? T.bulletSizeCrit : T.bulletSizeNormal) * this.game.uiScale, color, dmg, false, true, maxPierce, "laser");
+        (isCrit ? T.bulletSizeCrit : T.bulletSizeNormal) * this.game.uiScale, color, dmg, false, true, maxPierce, "laser", isCrit);
       this.game.bullets.push(b);
       this.game.trailMgr.register(b, b.color);
       return;
@@ -1650,7 +1668,7 @@ class Player {
       const size   = (isCrit ? T.bulletSizeCrit : T.bulletSizeNormal) * this.game.uiScale;
 
       const b = this.game.bulletPool.get();
-      b.init(this.x, this.y, Math.cos(ang) * this.bulletSpd, Math.sin(ang) * this.bulletSpd, size, color, dmg, false, false, T.maxPierce, "default");
+      b.init(this.x, this.y, Math.cos(ang) * this.bulletSpd, Math.sin(ang) * this.bulletSpd, size, color, dmg, false, false, T.maxPierce, "default", isCrit);
       this.game.bullets.push(b);
       this.game.trailMgr.register(b, b.color);
     }
@@ -1797,6 +1815,7 @@ class Enemy {
     }
 
     this.maxHp = this.hp;
+    this._hitFlash = 0;
   }
 
     _hasLineOfSight(player) {
@@ -1806,6 +1825,7 @@ class Enemy {
   update(dt, player) {
     this.prevX = this.x;
     this.prevY = this.y;
+    if (this._hitFlash > 0) this._hitFlash = Math.max(0, this._hitFlash - dt);
 
     const toDx  = player.x - this.x;
     const toDy  = player.y - this.y;
@@ -1854,7 +1874,8 @@ class Enemy {
 
     const nx = this.x + sdx * dt;
     const ny = this.y + sdy * dt;
-    if (!this.game.checkWallCollision(nx, ny, this.size)) { this.x = nx; this.y = ny; }
+    if (!this.game.checkWallCollision(nx, this.y, this.size)) this.x = nx;
+    if (!this.game.checkWallCollision(this.x, ny, this.size)) this.y = ny;
 
     if ((this.type === "tank" || this.type === "rusher") && player.alive) {
       const meleeDSq = Utils.distSq(this.x, this.y, player.x, player.y);
@@ -1888,7 +1909,7 @@ class Enemy {
         this.game.triggerHitStop(2);
         const blastRadSq = (105 * this.game.uiScale) ** 2;
         const dSq        = Utils.distSq(this.x, this.y, player.x, player.y);
-        if (dSq < blastRadSq && player.alive) {
+        if (dSq < blastRadSq && player.alive && player.buffs.shield <= 0) {
           const falloff = 1 - (Math.sqrt(dSq) / Math.sqrt(blastRadSq));
           player.health -= this.damage * 2 * falloff;
           this.game.triggerDamageFlash(1.5, true);
@@ -1950,8 +1971,9 @@ class Enemy {
     ctx.fillStyle   = "rgba(20,4,13,0.7)";
     ctx.fill();
     const shapeOnlyID = this.game.accessibility.shapeOnlyID;
-    ctx.strokeStyle = this.color;
-    ctx.lineWidth   = shapeOnlyID ? 4 : 2.5;
+    const flashing = this._hitFlash > 0;
+    ctx.strokeStyle = flashing ? "#FFFFFF" : this.color;
+    ctx.lineWidth   = shapeOnlyID ? 4 : (flashing ? 3 : 2.5);
     ctx.stroke();
     if (shapeOnlyID) {
       ctx.lineWidth   = 1.5;
@@ -1959,8 +1981,8 @@ class Enemy {
       ctx.stroke();
     }
 
-    ctx.fillStyle   = this.color;
-    ctx.globalAlpha = 0.5 + Math.sin(t * 6 + this.x) * 0.25;
+    ctx.fillStyle   = flashing ? "#FFFFFF" : this.color;
+    ctx.globalAlpha = flashing ? 0.9 : (0.5 + Math.sin(t * 6 + this.x) * 0.25);
     ctx.beginPath();
     ctx.arc(0, 0, s * 0.28, 0, Math.PI * 2);
     ctx.fill();
@@ -2002,6 +2024,7 @@ class Boss {
     this._shootInterval = 0.18;
     this._burstShots    = 0;
     this._burstTarget   = 16;
+    this._hitFlash      = 0;
   }
 
   get isAlive() { return this.hp > 0; }
@@ -2013,6 +2036,7 @@ class Boss {
   update(dt, player) {
     this.prevX = this.x;
     this.prevY = this.y;
+    if (this._hitFlash > 0) this._hitFlash = Math.max(0, this._hitFlash - dt);
 
     switch (this._phase) {
 
@@ -2187,8 +2211,9 @@ class Boss {
     ctx.fillStyle   = "rgba(20,4,13,0.82)";
     ctx.fill();
     const shapeOnlyID = this.game.accessibility.shapeOnlyID;
-    ctx.strokeStyle = drawColor;
-    ctx.lineWidth   = shapeOnlyID ? 5 : 3.5;
+    const flashing = this._hitFlash > 0;
+    ctx.strokeStyle = flashing ? "#FFFFFF" : drawColor;
+    ctx.lineWidth   = shapeOnlyID ? 5 : (flashing ? 4 : 3.5);
     ctx.stroke();
     if (shapeOnlyID) {
       ctx.lineWidth   = 2;
@@ -2196,8 +2221,8 @@ class Boss {
       ctx.stroke();
     }
 
-    ctx.fillStyle   = drawColor;
-    ctx.globalAlpha = 0.55 + Math.sin(t * 8) * 0.3;
+    ctx.fillStyle   = flashing ? "#FFFFFF" : drawColor;
+    ctx.globalAlpha = flashing ? 0.92 : (0.55 + Math.sin(t * 8) * 0.3);
     ctx.beginPath();
     ctx.arc(0, 0, s * 0.28, 0, Math.PI * 2);
     ctx.fill();
@@ -3328,7 +3353,7 @@ class UIManager {
         ctx.font = `700 ${fontSize}px ${CONFIG.HUD_FONT}`;
         const waveText = g.boss
           ? `W${g.wave} BOSS ${Math.max(0, Math.ceil(g.boss.hp))}/${g.boss.maxHp}`
-          : `W${g.wave} · ${g.kills}/${g.wave} · LV${p.stats.level}`;
+          : `W${g.wave} · ${g.kills}/${g.waveTotalEnemies} · LV${p.stats.level}`;
         ctx.fillStyle = g.boss ? "#9400D3" : CONFIG.HUD_COLOR_MAIN;
         ctx.fillText(waveText, leftX, topY);
 
@@ -3372,7 +3397,7 @@ class UIManager {
         ctx.fillStyle = g.boss ? "#9400D3" : CONFIG.HUD_COLOR_MAIN;
         const progressLabel = g.boss
           ? `BOSS HP ${Math.max(0, Math.ceil(g.boss.hp))}/${g.boss.maxHp}`
-          : `KILLS ${g.kills}/${g.wave}   ENEMIES ${g.enemies.length}`;
+          : `KILLS ${g.kills}/${g.waveTotalEnemies}   ENEMIES ${g.enemies.length}`;
         ctx.fillText(`WAVE ${g.wave}${bossLabel}${dailyLabel}   ${progressLabel}`, m, m);
 
         ctx.font      = `600 ${Math.max(12, 14 * s)}px ${CONFIG.HUD_FONT}`;
@@ -3633,6 +3658,7 @@ class WaveSystem {
     };
 
     const wf = Math.max(1, Math.log(wave + 1)) * CONFIG.WAVE_MULTIPLIER;
+    let spawned = 0;
 
     while (budget > 0) {
       const pool = [];
@@ -3646,14 +3672,16 @@ class WaveSystem {
       const chosen = pool[Math.floor(ctx.rng() * pool.length)];
       const pos    = _edgePos();
       ctx.enemies.push(ctx.createEnemy(pos.x, pos.y, chosen.type, wf));
+      spawned++;
       budget -= chosen.cost;
     }
+    ctx.waveTotalEnemies = spawned;
   }
 
     checkWaveCleared(ctx) {
     const waveCleared = ctx.isBossWave
       ? !ctx.boss
-      : (ctx.enemies.length === 0 && ctx.kills >= ctx.wave);
+      : (ctx.enemies.length === 0 && ctx.kills >= ctx.waveTotalEnemies);
     if (waveCleared && ctx.fsm.is(GameState.PLAYING)) {
       ctx.kills = 0;
       ctx.waveTransitionTimer = 3.0;
@@ -3765,12 +3793,14 @@ class CombatSystem {
 
           for (const e of candidates) {
             if (!e.alive) continue;
+            if (b.piercing && b._hitTargets.includes(e)) continue;
             const t = Utils.sweepCircle(bx0, by0, b.x, b.y, e.x, e.y, b.size + e.size);
             if (t >= 0) {
-              const isCrit  = Math.random() < ctx.player.critChance;
-              let dmgDealt = b.damage * (isCrit ? 2 : 1);
+              const isCrit  = b.isCrit;
+              let dmgDealt = b.damage;
               if (b._ricochetBoosted) dmgDealt *= 1.5;
               e.hp -= dmgDealt;
+              e._hitFlash = 0.08;
               ctx.damageNumbers.push(DamageNumber.get(b.x, b.y, Math.ceil(dmgDealt), isCrit, false));
 
               if (!b.isEnemy) {
@@ -3787,6 +3817,7 @@ class CombatSystem {
               }
 
               if (b.piercing) {
+                b._hitTargets.push(e);
                 b.hitCount++;
                 if (b.hitCount >= b.maxPierce) hit = true;
                 const mods = ctx.player.mods || {};
@@ -3800,7 +3831,8 @@ class CombatSystem {
                     const ang = baseAngle + off;
                     const fb  = ctx.bulletPool.get();
                     fb.init(b.x, b.y, Math.cos(ang) * speed, Math.sin(ang) * speed,
-                      b.size * 0.6, b.color, b.damage * 0.5 * forkDmgMult, false, true, b.maxPierce, "laser");
+                      b.size * 0.6, b.color, b.damage * 0.5 * forkDmgMult, false, true, b.maxPierce, "laser", isCrit);
+                    fb._hitTargets.push(e);
                     fb._forked = true;
                     ctx.bullets.push(fb);
                     ctx.trailMgr.register(fb, fb.color);
@@ -3883,14 +3915,37 @@ class CombatSystem {
             }
           }
 
-          if (!hit && ctx.boss?.alive) {
+          if (!hit && ctx.boss?.alive && (!b.piercing || !b._hitTargets.includes(ctx.boss))) {
             const t = Utils.sweepCircle(bx0, by0, b.x, b.y, ctx.boss.x, ctx.boss.y, b.size + ctx.boss.size);
             if (t >= 0) {
-              const dmgDealt = b.damage * 0.5;
+              const isCrit = b.isCrit;
+              let dmgDealt = b.damage * 0.5;
+              if (b._ricochetBoosted) dmgDealt *= 1.5;
               ctx.boss.hp -= dmgDealt;
-              ctx.damageNumbers.push(DamageNumber.get(b.x, b.y, Math.ceil(dmgDealt), false, true));
+              ctx.boss._hitFlash = 0.08;
+              ctx.damageNumbers.push(DamageNumber.get(b.x, b.y, Math.ceil(dmgDealt), isCrit, true));
               ctx.spawnParticles(b.x, b.y, b.color, 4);
-              if (!b.piercing) hit = true;
+
+              if (!b.isEnemy) {
+                const feel = CONFIG.WEAPON_FEEL[b.weaponType] || CONFIG.WEAPON_FEEL.default;
+                const shakeAmt = (isCrit ? feel.critShake : feel.shake) * 0.5;
+                if (shakeAmt > 0) ctx.addShake(shakeAmt, false);
+                if (ctx.player.lifesteal > 0) {
+                  const healMult = ctx.player.getSynergies().vampiricRage ? 2 : 1;
+                  ctx.player.health = Math.min(
+                    ctx.player.maxHealth,
+                    ctx.player.health + b.damage * ctx.player.lifesteal * healMult
+                  );
+                }
+              }
+
+              if (b.piercing) {
+                b._hitTargets.push(ctx.boss);
+                b.hitCount++;
+                if (b.hitCount >= b.maxPierce) hit = true;
+              } else {
+                hit = true;
+              }
             }
           }
         }
@@ -3935,6 +3990,7 @@ class Game {
     this.input  = new InputManager(this);
     this.audio  = new AudioEngine();
     this.meta   = new MetaProgression();
+    this.meta.initSession();
     this.ui     = new UIManager(this);
 
     this.bulletPool   = new ObjectPool(Bullet,   CONFIG.POOL_BULLETS);
@@ -4041,6 +4097,8 @@ class Game {
       rebuildWallHash: () => game._rebuildWallHash(),
     };
 
+    this.waveTotalEnemies = 0;
+
     this._waveCtx = {
       get enemies()             { return game.enemies; },
       get width()               { return game.width; },
@@ -4057,6 +4115,8 @@ class Game {
       recordPace: (wave, time) => game._recordPaceIfBest(wave, time),
       get wave()               { return game.wave; },
       set wave(v)              { game.wave = v; },
+      get waveTotalEnemies()   { return game.waveTotalEnemies; },
+      set waveTotalEnemies(v)  { game.waveTotalEnemies = v; },
       get gameTime()           { return game.gameTime; },
       get kills()              { return game.kills; },
       set kills(v)             { game.kills = v; },
@@ -4184,6 +4244,7 @@ class Game {
     this.ghostRecording = this.dailyMode ? { samples: [], tickCounter: 0 } : null;
     this._loadGhost();
 
+    this.meta.initSession();
     this.player    = new Player(this);
     this.enemies   = [];
     this.bullets   = [];
@@ -4223,7 +4284,6 @@ class Game {
     this.fsm.transition(GameState.PLAYING);
     this.input.resetActiveInputs();
     if (this.input.isMobile) this.input._mouseMoved = false;
-    this.meta.initSession();
     this._spawnWalls();
     this.waveSystem.spawnWave(this._waveContext());
 
@@ -4318,13 +4378,26 @@ class Game {
     this.input.keys["e"]      = false;
     this.input.keys["shift"]  = false;
     this.input._weaponPressed = false;
-    if (weaponSwitchRequested && state === GameState.PLAYING) {
-      const modes = ["default", "spread", "laser"];
-      const idx   = modes.indexOf(this.player.weapon);
-      this.player.weapon = modes[(idx + 1) % modes.length];
+    if (state === GameState.PLAYING) {
       const labels = { default: "GUN", spread: "SHOT", laser: "LASER" };
-      const label  = labels[this.player.weapon] || "GUN";
-      this.setWeaponLabel(label);
+      if (this.input.keys["1"]) {
+        this.input.keys["1"] = false;
+        this.player.weapon = "default";
+        this.setWeaponLabel(labels.default);
+      } else if (this.input.keys["2"]) {
+        this.input.keys["2"] = false;
+        this.player.weapon = "spread";
+        this.setWeaponLabel(labels.spread);
+      } else if (this.input.keys["3"]) {
+        this.input.keys["3"] = false;
+        this.player.weapon = "laser";
+        this.setWeaponLabel(labels.laser);
+      } else if (weaponSwitchRequested) {
+        const modes = ["default", "spread", "laser"];
+        const idx   = modes.indexOf(this.player.weapon);
+        this.player.weapon = modes[(idx + 1) % modes.length];
+        this.setWeaponLabel(labels[this.player.weapon] || "GUN");
+      }
     }
   }
 
@@ -4789,10 +4862,18 @@ class Game {
     const cx = this.width / 2;
     const cy = this.height / 2;
     const EXCLUSION = 90;
+    const PLAYER_EXCLUSION = 110;
+    const p = this.player;
     const _tooClose = (rx, ry, rw, rh) => {
       const nearX = Utils.clamp(cx, rx, rx + rw);
       const nearY = Utils.clamp(cy, ry, ry + rh);
-      return Utils.distSq(cx, cy, nearX, nearY) < EXCLUSION * EXCLUSION;
+      if (Utils.distSq(cx, cy, nearX, nearY) < EXCLUSION * EXCLUSION) return true;
+      if (p) {
+        const pNearX = Utils.clamp(p.x, rx, rx + rw);
+        const pNearY = Utils.clamp(p.y, ry, ry + rh);
+        if (Utils.distSq(p.x, p.y, pNearX, pNearY) < PLAYER_EXCLUSION * PLAYER_EXCLUSION) return true;
+      }
+      return false;
     };
 
     // ── Destructible walls (existing behaviour) ─────────────────────────────
@@ -4807,6 +4888,7 @@ class Game {
         wy = this.rng() * (this.height - h - 40) + 20;
         attempts++;
       } while (_tooClose(wx, wy, w, h) && attempts < 20);
+      if (_tooClose(wx, wy, w, h)) continue;
       const hp = Math.floor(this.rng() * 5) + 3;
       this.walls.push({ x: wx, y: wy, w, h, hp, maxHp: hp });
     }
@@ -4825,6 +4907,7 @@ class Game {
         cy2 = this.rng() * (this.height - h - margin * 2) + margin;
         attempts++;
       } while (_tooClose(cx2, cy2, w, h) && attempts < 20);
+      if (_tooClose(cx2, cy2, w, h)) continue;
       this.crates.push({ x: cx2, y: cy2, w, h, isPillar });
     }
 
