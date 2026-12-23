@@ -1284,6 +1284,9 @@ class Player {
     this.weaponShots = { default: 0, spread: 0, laser: 0 };
 
     this._cachedAimAngle = 0;
+    this._autoAimTarget = null;
+    this._autoAimLockTimer = 0;
+    this._lockedTarget = null;
   }
 
   get maxHealth()  {
@@ -1318,33 +1321,174 @@ class Player {
     };
   }
 
-  _computeAimAngle(input) {
+  _segmentIntersectsRect(x1, y1, x2, y2, rx, ry, rw, rh) {
+    let t0 = 0, t1 = 1;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const p0 = -dx, q0 = x1 - rx;
+    const p1 =  dx, q1 = rx + rw - x1;
+    const p2 = -dy, q2 = y1 - ry;
+    const p3 =  dy, q3 = ry + rh - y1;
+
+    if (p0 === 0) { if (q0 < 0) return false; }
+    else {
+      const r = q0 / p0;
+      if (p0 < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else        { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+    if (p1 === 0) { if (q1 < 0) return false; }
+    else {
+      const r = q1 / p1;
+      if (p1 < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else        { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+    if (p2 === 0) { if (q2 < 0) return false; }
+    else {
+      const r = q2 / p2;
+      if (p2 < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else        { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+    if (p3 === 0) { if (q3 < 0) return false; }
+    else {
+      const r = q3 / p3;
+      if (p3 < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
+      else        { if (r < t0) return false; if (r < t1) t1 = r; }
+    }
+    return t0 <= t1;
+  }
+
+  _hasLineOfSight(x2, y2) {
+    const walls = this.game.walls;
+    for (let i = 0; i < walls.length; i++) {
+      const w = walls[i];
+      if (this._segmentIntersectsRect(this.x, this.y, x2, y2, w.x, w.y, w.w, w.h)) return false;
+    }
+    const crates = this.game.crates;
+    if (crates) {
+      for (let i = 0; i < crates.length; i++) {
+        const c = crates[i];
+        if (this._segmentIntersectsRect(this.x, this.y, x2, y2, c.x, c.y, c.w, c.h)) return false;
+      }
+    }
+    return true;
+  }
+
+  _findAutoAimTarget() {
+    const enemies = this.game.enemies;
+    const boss = this.game.boss;
+    let nearestLos = null, nearestLosDSq = Infinity;
+    let nearestAny = null, nearestAnyDSq = Infinity;
+
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (!e.alive) continue;
+      const dSq = Utils.distSq(this.x, this.y, e.x, e.y);
+      if (dSq < nearestAnyDSq) { nearestAnyDSq = dSq; nearestAny = e; }
+      if (dSq < nearestLosDSq && this._hasLineOfSight(e.x, e.y)) {
+        nearestLosDSq = dSq;
+        nearestLos = e;
+      }
+    }
+    if (boss && boss.alive) {
+      const dSq = Utils.distSq(this.x, this.y, boss.x, boss.y);
+      if (dSq < nearestAnyDSq) { nearestAnyDSq = dSq; nearestAny = boss; }
+      if (dSq < nearestLosDSq && this._hasLineOfSight(boss.x, boss.y)) {
+        nearestLosDSq = dSq;
+        nearestLos = boss;
+      }
+    }
+    return nearestLos || nearestAny;
+  }
+
+  _snapAimAssist(baseAngle) {
+    const maxCone = 0.20944; // ±12 degrees
+    const enemies = this.game.enemies;
+    const boss = this.game.boss;
+    let bestTarget = null;
+    let bestScore = Infinity;
+    let bestAngle = baseAngle;
+
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      if (!e.alive) continue;
+      const ang = Math.atan2(e.y - this.y, e.x - this.x);
+      const diff = Math.abs(Math.atan2(Math.sin(ang - baseAngle), Math.cos(ang - baseAngle)));
+      if (diff <= maxCone && this._hasLineOfSight(e.x, e.y)) {
+        const dSq = Utils.distSq(this.x, this.y, e.x, e.y);
+        if (dSq < bestScore) {
+          bestScore = dSq;
+          bestTarget = e;
+          bestAngle = ang;
+        }
+      }
+    }
+    if (boss && boss.alive) {
+      const ang = Math.atan2(boss.y - this.y, boss.x - this.x);
+      const diff = Math.abs(Math.atan2(Math.sin(ang - baseAngle), Math.cos(ang - baseAngle)));
+      if (diff <= maxCone && this._hasLineOfSight(boss.x, boss.y)) {
+        const dSq = Utils.distSq(this.x, this.y, boss.x, boss.y);
+        if (dSq < bestScore) {
+          bestTarget = boss;
+          bestAngle = ang;
+        }
+      }
+    }
+    this._lockedTarget = bestTarget;
+    return bestTarget ? bestAngle : baseAngle;
+  }
+
+  _computeAimAngle(input, dt) {
     if (!input.isMobile) {
+      this._lockedTarget = null;
       let ax = 0, ay = 0;
       if (input.keys["arrowup"])    ay -= 1;
       if (input.keys["arrowdown"])  ay += 1;
       if (input.keys["arrowleft"])  ax -= 1;
       if (input.keys["arrowright"]) ax += 1;
       if (ax !== 0 || ay !== 0) return Math.atan2(ay, ax);
+
+      const boss = this.game.boss;
+      const hasFallbackTarget = this.game.enemies.length > 0 || (boss && boss.alive);
+      if (!input._mouseMoved && hasFallbackTarget) {
+        const target = this._findAutoAimTarget();
+        if (target) return Math.atan2(target.y - this.y, target.x - this.x);
+      }
+      return Math.atan2(input.mouseY - this.y, input.mouseX - this.x);
     }
 
-    const hasManualAim = input.aimTouchActive || input._mouseMoved;
-    const boss = this.game.boss;
-    const hasFallbackTarget = this.game.enemies.length > 0 || (boss && boss.alive);
-
-    if (!hasManualAim && hasFallbackTarget) {
-      let nearestDSq = Infinity, nearest = null;
-      for (const e of this.game.enemies) {
-        const dSq = Utils.distSq(this.x, this.y, e.x, e.y);
-        if (dSq < nearestDSq) { nearestDSq = dSq; nearest = e; }
-      }
-      if (boss && boss.alive) {
-        const dSq = Utils.distSq(this.x, this.y, boss.x, boss.y);
-        if (dSq < nearestDSq) { nearestDSq = dSq; nearest = boss; }
-      }
-      if (nearest) return Math.atan2(nearest.y - this.y, nearest.x - this.x);
+    // Mobile: right-stick vector overrides auto-aim immediately
+    if (input.aimVectorActive) {
+      this._autoAimTarget = null;
+      this._autoAimLockTimer = 0;
+      return this._snapAimAssist(input.aimVectorAngle);
     }
-    return Math.atan2(input.mouseY - this.y, input.mouseX - this.x);
+
+    if (input.mobileControlMode === "auto") {
+      this._autoAimLockTimer = Math.max(0, this._autoAimLockTimer - dt);
+      let target = this._autoAimTarget;
+      const targetValid = target && target.alive &&
+        (target === this.game.boss || this.game.enemies.includes(target));
+
+      if (!targetValid || this._autoAimLockTimer <= 0) {
+        target = this._findAutoAimTarget();
+        this._autoAimTarget = target;
+        this._autoAimLockTimer = target ? 0.15 : 0;
+      }
+
+      this._lockedTarget = target || null;
+      if (target) {
+        const desired = Math.atan2(target.y - this.y, target.x - this.x);
+        const diff = Math.atan2(Math.sin(desired - this._cachedAimAngle), Math.cos(desired - this._cachedAimAngle));
+        const maxStep = 18 * dt;
+        if (Math.abs(diff) <= maxStep) return desired;
+        return this._cachedAimAngle + Math.sign(diff) * maxStep;
+      }
+      return this._cachedAimAngle;
+    }
+
+    // Twin-stick mode with right thumb lifted: hold last angle
+    this._lockedTarget = null;
+    return this._cachedAimAngle;
   }
 
   update(dt, input) {
@@ -1353,7 +1497,7 @@ class Player {
     this.prevX = this.x;
     this.prevY = this.y;
 
-    this._cachedAimAngle = this._computeAimAngle(input);
+    this._cachedAimAngle = this._computeAimAngle(input, dt);
     for (const key in this.buffs) {
       if (this.buffs[key] > 0) this.buffs[key] = Math.max(0, this.buffs[key] - dt);
     }
@@ -1370,7 +1514,16 @@ class Player {
     }
 
     const len = Math.hypot(dx, dy);
-    if (len > 0) { dx /= len; dy /= len; }
+    if (len > 1) { dx /= len; dy /= len; }
+
+    const boss = this.game.boss;
+    const hasTargets = this.game.enemies.length > 0 || (boss && boss.alive);
+    const autoFiring = input.isMobile &&
+      input.mobileControlMode === "auto" &&
+      !input.aimVectorActive &&
+      hasTargets &&
+      this.game.fsm.is(GameState.PLAYING);
+    input.setAutoFire(autoFiring);
 
     const wantsShoot = input.isShooting || input._shootBuffer;
     this.game._recordGhostTick(dx, dy, this._cachedAimAngle, wantsShoot);
@@ -2067,18 +2220,95 @@ class InputManager {
     this._quitPressed   = false;
     this._weaponPressed = false;
 
-    this._shootSources = { mouse: false, aimTouch: false, fireBtn: false, joystick: false, keyboard: false };
+    this._shootSources = { mouse: false, aimTouch: false, keyboard: false, autoFire: false };
 
-    this._mouseMoved = false;
+    this._mouseMoved    = false;
+    this._lastTouchTime = 0;
 
-    this.aimTouchActive = false;
+    // Floating dual-zone stick state (CSS px relative to viewport)
+    this._movePointerId = null;
+    this.moveOriginX    = 0;
+    this.moveOriginY    = 0;
+    this.moveCurX       = 0;
+    this.moveCurY       = 0;
+    this.moveMaxRadius  = 54;
+
+    this._aimPointerId   = null;
+    this.aimTouchActive  = false;
+    this.aimVectorActive = false;
+    this.aimVectorAngle  = 0;
+    this.aimDeflection   = 0;
+    this.aimOriginX      = 0;
+    this.aimOriginY      = 0;
+    this.aimCurX         = 0;
+    this.aimCurY         = 0;
+    this.aimMaxRadius    = 54;
+
+    let savedMode = "auto";
+    try {
+      if (localStorage.getItem("ks_mobile_control_mode") === "twinstick") savedMode = "twinstick";
+    } catch {}
+    this.mobileControlMode = savedMode;
 
     this._bindListeners();
+    this.syncMobileModeUI();
   }
 
   _updateShootState() {
     const s = this._shootSources;
-    this.isShooting = s.mouse || s.aimTouch || s.fireBtn || s.joystick || s.keyboard;
+    this.isShooting = s.mouse || s.aimTouch || s.keyboard || s.autoFire;
+  }
+
+  setAutoFire(active) {
+    const next = !!active;
+    if (this._shootSources.autoFire !== next) {
+      this._shootSources.autoFire = next;
+      this._updateShootState();
+    }
+  }
+
+  setMobileControlMode(mode) {
+    this.mobileControlMode = mode === "twinstick" ? "twinstick" : "auto";
+    try { localStorage.setItem("ks_mobile_control_mode", this.mobileControlMode); } catch {}
+    if (this.mobileControlMode === "twinstick") {
+      this._shootSources.autoFire = false;
+      this._updateShootState();
+    }
+    this.syncMobileModeUI();
+  }
+
+  syncMobileModeUI() {
+    const isTwin = this.mobileControlMode === "twinstick";
+    const modeBtn = document.getElementById("mobileModeBtn");
+    if (modeBtn) {
+      modeBtn.textContent = isTwin ? "TWIN" : "AUTO";
+      modeBtn.classList.toggle("is-twinstick", isTwin);
+      modeBtn.setAttribute("aria-pressed", String(isTwin));
+    }
+    const opts = document.querySelectorAll("#mobileControlModeOptions .a11y-option");
+    opts.forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.mobileMode === this.mobileControlMode);
+    });
+  }
+
+  resetActiveInputs() {
+    for (const k in this.keys) this.keys[k] = false;
+    this._shootSources.mouse    = false;
+    this._shootSources.aimTouch = false;
+    this._shootSources.keyboard = false;
+    this._shootSources.autoFire = false;
+    this.isShooting             = false;
+    this._shootBuffer           = false;
+
+    this._movePointerId  = null;
+    this.joystickActive  = false;
+    this.joystickX       = 0;
+    this.joystickY       = 0;
+
+    this._aimPointerId   = null;
+    this.aimTouchActive  = false;
+    this.aimVectorActive = false;
+    this.aimDeflection   = 0;
   }
 
   get isMobile() {
@@ -2087,11 +2317,72 @@ class InputManager {
     return /Mobi|Android|iPad|iPhone/i.test(navigator.userAgent) || window.innerWidth <= 1024;
   }
 
+  _stickMaxRadius() {
+    return Utils.clamp(Math.min(window.innerWidth, window.innerHeight) * 0.14, 48, 62);
+  }
+
+  _updateMoveStick(clientX, clientY) {
+    const maxRadius = this.moveMaxRadius;
+    const deadZone  = 0.14;
+    let dx = clientX - this.moveOriginX;
+    let dy = clientY - this.moveOriginY;
+    let dist = Math.hypot(dx, dy);
+
+    // Soft tether: slide origin toward thumb if dragged past 1.35 * maxRadius
+    const tetherLimit = maxRadius * 1.35;
+    if (dist > tetherLimit && dist > 0) {
+      const pull = dist - tetherLimit;
+      const nx = dx / dist;
+      const ny = dy / dist;
+      this.moveOriginX = Utils.clamp(this.moveOriginX + nx * pull, maxRadius + 8, window.innerWidth * 0.5 - 8);
+      this.moveOriginY = Utils.clamp(this.moveOriginY + ny * pull, maxRadius + 8, window.innerHeight - maxRadius - 8);
+      dx = clientX - this.moveOriginX;
+      dy = clientY - this.moveOriginY;
+      dist = Math.hypot(dx, dy);
+    }
+
+    const clampedDist = Math.min(dist, maxRadius);
+    this.moveCurX = this.moveOriginX + (dist > 0 ? (dx / dist) * clampedDist : 0);
+    this.moveCurY = this.moveOriginY + (dist > 0 ? (dy / dist) * clampedDist : 0);
+
+    const raw = clampedDist / maxRadius;
+    const norm = raw <= deadZone ? 0 : Math.pow((raw - deadZone) / (1 - deadZone), 1.35);
+
+    this.joystickX = (dist > 0 ? dx / dist : 0) * norm;
+    this.joystickY = (dist > 0 ? dy / dist : 0) * norm;
+  }
+
+  _updateAimStick(clientX, clientY) {
+    const maxRadius = this.aimMaxRadius;
+    const deadZone  = 0.18;
+    const dx = clientX - this.aimOriginX;
+    const dy = clientY - this.aimOriginY;
+    const dist = Math.hypot(dx, dy);
+    const clampedDist = Math.min(dist, maxRadius);
+
+    this.aimCurX = this.aimOriginX + (dist > 0 ? (dx / dist) * clampedDist : 0);
+    this.aimCurY = this.aimOriginY + (dist > 0 ? (dy / dist) * clampedDist : 0);
+
+    const raw = clampedDist / maxRadius;
+    this.aimDeflection = raw;
+
+    if (raw > deadZone && dist > 0) {
+      this.aimVectorActive = true;
+      this.aimVectorAngle  = Math.atan2(dy, dx);
+    } else {
+      this.aimVectorActive = false;
+    }
+
+    const isPlaying = this._game && this._game.fsm.is(GameState.PLAYING);
+    const fireThreshold = this.mobileControlMode === "twinstick" ? 0.25 : deadZone;
+    const shouldFire = isPlaying && raw > fireThreshold;
+    this._shootSources.aimTouch = shouldFire;
+    this._updateShootState();
+    if (shouldFire) this._shootBuffer = true;
+  }
+
   _bindListeners() {
-    const canvas   = document.getElementById("gameCanvas");
-    const joy      = document.getElementById("joystick");
-    const knob     = joy ? joy.querySelector(".joystick__knob") : null;
-    const shootBtn = document.getElementById("shootBtn");
+    const canvas = document.getElementById("gameCanvas");
 
     window.addEventListener("keydown", e => {
       this.keys[e.key.toLowerCase()] = true;
@@ -2113,174 +2404,136 @@ class InputManager {
       }
     });
 
+    window.addEventListener("blur", () => this.resetActiveInputs());
+
     window.addEventListener("mousemove", e => {
+      if (performance.now() - this._lastTouchTime < 800) return;
+      if (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return;
       const rect  = canvas.getBoundingClientRect();
       this.mouseX = e.clientX - rect.left;
       this.mouseY = e.clientY - rect.top;
       this._mouseMoved = true;
     });
-    window.addEventListener("mousedown", () => {
+    window.addEventListener("mousedown", e => {
+      if (e.button !== 0 || e.target !== canvas) return;
+      if (performance.now() - this._lastTouchTime < 800) return;
       this._shootSources.mouse = true;
       this._updateShootState();
       this._shootBuffer = true;
     });
-    window.addEventListener("mouseup",   () => {
+    window.addEventListener("mouseup", e => {
+      if (e.button !== 0) return;
       this._shootSources.mouse = false;
       this._updateShootState();
     });
 
-    // ── Touch IDs — track left (joystick) vs right (aim) independently ────────
-    let jBaseX = 0, jBaseY = 0;
-    let _joyTouchId  = null;
-    let _aimTouchId  = null;
-
-    const _isRightSide = touch =>
-      touch.clientX > window.innerWidth * 0.45;
-
-    canvas.addEventListener("touchstart", e => {
+    // ── Dual-Zone Floating Sticks (Pointer Events) ───────────────────────────
+    canvas.addEventListener("pointerdown", e => {
+      if (e.pointerType === "mouse") return;
+      this._lastTouchTime = performance.now();
+      if (!this._game || (this._game.fsm.isNot(GameState.PLAYING) && this._game.fsm.isNot(GameState.WAVE_TRANSITION))) return;
       e.preventDefault();
-      const rect = canvas.getBoundingClientRect();
-      for (const t of e.changedTouches) {
-        if (_isRightSide(t) && _aimTouchId === null) {
-          _aimTouchId      = t.identifier;
-          this.mouseX      = t.clientX - rect.left;
-          this.mouseY      = t.clientY - rect.top;
-          this.aimTouchActive         = true;
-          this._shootSources.aimTouch = true;
-          this._updateShootState();
-          this._shootBuffer = true;
-        }
-      }
-    }, { passive: false });
 
-    canvas.addEventListener("touchmove", e => {
-      e.preventDefault();
-      const rect = canvas.getBoundingClientRect();
-      for (const t of e.changedTouches) {
-        if (t.identifier === _aimTouchId) {
-          this.mouseX = t.clientX - rect.left;
-          this.mouseY = t.clientY - rect.top;
-        }
-      }
-    }, { passive: false });
+      const maxR = this._stickMaxRadius();
+      const halfW = window.innerWidth * 0.5;
 
-    canvas.addEventListener("touchend", e => {
-      for (const t of e.changedTouches) {
-        if (t.identifier === _aimTouchId) {
-          _aimTouchId = null;
-          this.aimTouchActive         = false;
-          this._shootSources.aimTouch = false;
-          this._updateShootState();
-        }
-      }
-    });
-
-    // ── Joystick (left zone) ──────────────────────────────────────────────────
-    if (joy) {
-      joy.addEventListener("touchstart", e => {
-        e.preventDefault();
-        if (_joyTouchId !== null) return;
-        const t = e.changedTouches[0];
-        _joyTouchId         = t.identifier;
+      if (e.clientX < halfW && this._movePointerId === null) {
+        this._movePointerId = e.pointerId;
+        this.moveMaxRadius  = maxR;
+        this.moveOriginX    = Utils.clamp(e.clientX, maxR + 8, halfW - 8);
+        this.moveOriginY    = Utils.clamp(e.clientY, maxR + 8, window.innerHeight - maxR - 8);
         this.joystickActive = true;
-        joy.classList.add("joystick--active");
-        const r = joy.getBoundingClientRect();
-        jBaseX  = r.left + r.width  / 2;
-        jBaseY  = r.top  + r.height / 2;
-        this._updateJoystick(t, jBaseX, jBaseY, knob);
-      }, { passive: false });
-    }
-
-    document.addEventListener("touchmove", e => {
-      if (!this.joystickActive) return;
-      e.preventDefault();
-      for (const t of e.changedTouches) {
-        if (t.identifier === _joyTouchId)
-          this._updateJoystick(t, jBaseX, jBaseY, knob);
-      }
-    }, { passive: false });
-
-    document.addEventListener("touchend", e => {
-      for (const t of e.changedTouches) {
-        if (t.identifier === _joyTouchId) {
-          _joyTouchId         = null;
-          this.joystickActive = false;
-          this.joystickX      = 0;
-          this.joystickY      = 0;
-          this._shootSources.joystick = false;
-          this._updateShootState();
-          if (knob) knob.style.transform = "translate(-50%, -50%)";
-          if (joy) joy.classList.remove("joystick--active");
-        }
+        this._updateMoveStick(e.clientX, e.clientY);
+      } else if (e.clientX >= halfW && this._aimPointerId === null) {
+        this._aimPointerId   = e.pointerId;
+        this.aimMaxRadius    = maxR;
+        this.aimOriginX      = Utils.clamp(e.clientX, halfW + 8, window.innerWidth - maxR - 8);
+        this.aimOriginY      = Utils.clamp(e.clientY, maxR + 8, window.innerHeight - maxR - 8);
+        this.aimTouchActive  = true;
+        this._updateAimStick(e.clientX, e.clientY);
       }
     });
 
-    const _origUpdateJoy = this._updateJoystick.bind(this);
-    this._updateJoystick = (touch, bx, by, k) => {
-      _origUpdateJoy(touch, bx, by, k);
-      const moving = Math.hypot(this.joystickX, this.joystickY) > 0.2;
-      const shouldFire = moving && this._game && this._game.fsm.is(GameState.PLAYING);
-      this._shootSources.joystick = shouldFire;
-      this._updateShootState();
-      if (shouldFire) this._shootBuffer = true;
+    window.addEventListener("pointermove", e => {
+      if (e.pointerType === "mouse") return;
+      this._lastTouchTime = performance.now();
+      if (e.pointerId === this._movePointerId) {
+        this._updateMoveStick(e.clientX, e.clientY);
+      } else if (e.pointerId === this._aimPointerId) {
+        this._updateAimStick(e.clientX, e.clientY);
+      }
+    });
+
+    const releasePointer = e => {
+      if (e.pointerType === "mouse") return;
+      this._lastTouchTime = performance.now();
+      if (e.pointerId === this._movePointerId) {
+        this._movePointerId = null;
+        this.joystickActive = false;
+        this.joystickX      = 0;
+        this.joystickY      = 0;
+      }
+      if (e.pointerId === this._aimPointerId) {
+        this._aimPointerId   = null;
+        this.aimTouchActive  = false;
+        this.aimVectorActive = false;
+        this.aimDeflection   = 0;
+        this._shootSources.aimTouch = false;
+        this._updateShootState();
+      }
     };
 
-    if (shootBtn) {
-      shootBtn.addEventListener("touchstart", e => {
-        e.preventDefault();
-        this._shootSources.fireBtn = true;
-        this._updateShootState();
-        this._shootBuffer = true;
-      });
-      shootBtn.addEventListener("touchend", e => {
-        e.preventDefault();
-        this._shootSources.fireBtn = false;
-        this._updateShootState();
-      });
-    }
+    window.addEventListener("pointerup", releasePointer);
+    window.addEventListener("pointercancel", releasePointer);
 
-    const pauseBtn = document.getElementById("pauseBtn");
-    if (pauseBtn) {
-      pauseBtn.addEventListener("touchstart", e => { e.preventDefault(); this._pausePressed = true; });
-      pauseBtn.addEventListener("click", () => { this._pausePressed = true; });
-    }
+    window.addEventListener("touchcancel", () => {
+      this._movePointerId  = null;
+      this.joystickActive  = false;
+      this.joystickX       = 0;
+      this.joystickY       = 0;
+      this._aimPointerId   = null;
+      this.aimTouchActive  = false;
+      this.aimVectorActive = false;
+      this.aimDeflection   = 0;
+      this._shootSources.aimTouch = false;
+      this._updateShootState();
+    });
 
-    const quitBtn = document.getElementById("quitBtn");
-    if (quitBtn) {
-      quitBtn.addEventListener("touchstart", e => { e.preventDefault(); this._quitPressed = true; });
-      quitBtn.addEventListener("click", () => { this._quitPressed = true; });
-    }
-
-    const weaponBtn = document.getElementById("weaponBtn");
-    if (weaponBtn) {
-      weaponBtn.addEventListener("touchstart", e => {
-        e.preventDefault();
-        this._weaponPressed = true;
+    const bindMobileHUDButton = (el, onActivate) => {
+      if (!el) return;
+      let lastTouchActivate = 0;
+      el.addEventListener("touchstart", e => { e.stopPropagation(); }, { passive: false });
+      el.addEventListener("pointerdown", e => {
+        e.stopPropagation();
+        if (e.pointerType !== "mouse") {
+          e.preventDefault();
+          this._lastTouchTime = performance.now();
+          lastTouchActivate = this._lastTouchTime;
+          onActivate();
+        }
       });
-      weaponBtn.addEventListener("click", () => { this._weaponPressed = true; });
-    }
+      el.addEventListener("click", e => {
+        e.stopPropagation();
+        if (performance.now() - lastTouchActivate < 450) return;
+        onActivate();
+      });
+    };
+
+    bindMobileHUDButton(document.getElementById("pauseBtn"), () => { this._pausePressed = true; });
+    bindMobileHUDButton(document.getElementById("quitBtn"), () => { this._quitPressed = true; });
+    bindMobileHUDButton(document.getElementById("weaponBtn"), () => { this._weaponPressed = true; });
+    bindMobileHUDButton(document.getElementById("mobileModeBtn"), () => {
+      const next = this.mobileControlMode === "auto" ? "twinstick" : "auto";
+      this.setMobileControlMode(next);
+    });
 
     const weaponBtnPC = document.getElementById("weaponBtnPC");
     if (weaponBtnPC) {
-      weaponBtnPC.addEventListener("click", () => { this._weaponPressed = true; });
+      weaponBtnPC.addEventListener("click", e => {
+        e.stopPropagation();
+        this._weaponPressed = true;
+      });
     }
-  }
-
-  _updateJoystick(touch, baseX, baseY, knob) {
-    const maxRadius = 40;
-    const deadZone = 0.12;
-    let dx = touch.clientX - baseX;
-    let dy = touch.clientY - baseY;
-    const dist = Math.hypot(dx, dy);
-    if (dist > maxRadius) { dx = (dx / dist) * maxRadius; dy = (dy / dist) * maxRadius; }
-
-    const rawNorm = Math.min(dist, maxRadius) / maxRadius;
-    const norm    = rawNorm <= deadZone ? 0 : (rawNorm - deadZone) / (1 - deadZone);
-
-    this.joystickX = (dist > 0 ? dx / dist : 0) * norm;
-    this.joystickY = (dist > 0 ? dy / dist : 0) * norm;
-
-    knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
   }
 }
 
@@ -2477,9 +2730,11 @@ class UIManager {
     const textOptions  = document.querySelectorAll("#textSizeOptions .a11y-option");
     const shapeToggle  = document.getElementById("shapeOnlyToggle");
     const colorblindToggle = document.getElementById("colorblindToggle");
+    const mobileModeOptions = document.querySelectorAll("#mobileControlModeOptions .a11y-option");
 
     const refreshA11yControls = () => {
       const a = this.game.accessibility;
+      this.game.input?.syncMobileModeUI();
       if (shakeSlider) shakeSlider.value = Math.round(a.shakeIntensity * 100);
       if (shakeValue)  shakeValue.textContent = `${Math.round(a.shakeIntensity * 100)}%`;
       textOptions.forEach(btn => {
@@ -2603,6 +2858,12 @@ class UIManager {
         this.game._saveAccessibility();
       });
     }
+
+    mobileModeOptions.forEach(btn => {
+      btn.addEventListener("click", () => {
+        this.game.input?.setMobileControlMode(btn.dataset.mobileMode);
+      });
+    });
 
     window.addEventListener("keydown", e => {
       if (e.key !== "Tab") return;
@@ -3183,7 +3444,9 @@ class UIManager {
     const fade = Utils.clamp(t / 1.5, 0, 1);
     const s    = g.uiScale;
     const text = this._shouldShowMobileUI()
-      ? "Joystick to move · Drag right side to aim · FIRE to shoot"
+      ? (g.input?.mobileControlMode === "twinstick"
+        ? "Left side: Move · Right side: Aim & Fire · WEAPON: Swap"
+        : "Left side: Move · Auto-Aim active (drag right side to override)")
       : "WASD / Arrows to move · Mouse to aim · Click to shoot";
 
     ctx.save();
@@ -3675,6 +3938,7 @@ class Game {
 
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
+        this.input.resetActiveInputs();
         if (this.fsm.is(GameState.PLAYING) || this.fsm.is(GameState.WAVE_TRANSITION)) {
           this.fsm.transition(GameState.PAUSED);
         }
@@ -3752,7 +4016,10 @@ class Game {
       })
       .register(GameState.PLAYING, {
         enter: () => { this.ui.showScreen(GameState.PLAYING); },
-        exit:  () => { this.lastTime = performance.now(); },
+        exit:  () => {
+          this.lastTime = performance.now();
+          this.input.resetActiveInputs();
+        },
       })
       .register(GameState.PAUSED, {
         enter: () => { this.ui.showScreen(GameState.PAUSED); },
@@ -3843,6 +4110,8 @@ class Game {
     this._pendingDestruction = [];
 
     this.fsm.transition(GameState.PLAYING);
+    this.input.resetActiveInputs();
+    if (this.input.isMobile) this.input._mouseMoved = false;
     this.meta.initSession();
     this._spawnWalls();
     this.waveSystem.spawnWave(this._waveContext());
@@ -4268,9 +4537,11 @@ class Game {
 
     // ── Player ─────────────────────────────────────────────────────────
     this.player.draw(ctx, this.input, alpha);
+    this._drawAimReticle(ctx, alpha);
 
     ctx.restore();
 
+    this._drawTouchControls(ctx);
     this.ui.drawHUD(ctx);
 
     // ── Damage vignette flash ──────────────────────────────────────────────
@@ -4922,8 +5193,120 @@ class Game {
     catch {  }
   }
 
+  _drawAimReticle(ctx, alpha) {
+    const p = this.player;
+    if (!p || !p.alive || this.fsm.isNot(GameState.PLAYING)) return;
+    if (!this.input.isMobile && !this.input._mouseMoved) return;
+
+    const px = Utils.lerp(p.prevX, p.x, alpha);
+    const py = Utils.lerp(p.prevY, p.y, alpha);
+    const ang = p._cachedAimAngle;
+    const dist = 54;
+    const rx = px + Math.cos(ang) * dist;
+    const ry = py + Math.sin(ang) * dist;
+
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.rotate(ang);
+    ctx.strokeStyle = this.input.aimVectorActive
+      ? "rgba(255, 168, 150, 0.85)"
+      : "rgba(211, 211, 255, 0.55)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(7, 0);
+    ctx.lineTo(-4, -5);
+    ctx.moveTo(7, 0);
+    ctx.lineTo(-4, 5);
+    ctx.stroke();
+    ctx.restore();
+
+    const target = p._lockedTarget;
+    if (target && target.alive) {
+      const tx = Utils.lerp(target.prevX ?? target.x, target.x, alpha);
+      const ty = Utils.lerp(target.prevY ?? target.y, target.y, alpha);
+      const r = (target.size || 18) + 8;
+      ctx.strokeStyle = this.input.aimVectorActive
+        ? "rgba(255, 168, 150, 0.5)"
+        : "rgba(205, 28, 24, 0.45)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(tx, ty, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  _drawTouchControls(ctx) {
+    const input = this.input;
+    if (!input || !input.isMobile) return;
+    if (this.fsm.isNot(GameState.PLAYING) && this.fsm.isNot(GameState.WAVE_TRANSITION)) return;
+
+    const sx = this.width / (window.innerWidth || this.width);
+    const sy = this.height / (window.innerHeight || this.height);
+
+    // Subtle Wave-1 left-side move hint while idle
+    if (this.wave === 1 && this.gameTime < CONFIG.ONBOARDING_HINT_DURATION && !input.joystickActive) {
+      const fade = Utils.clamp((CONFIG.ONBOARDING_HINT_DURATION - this.gameTime) / 1.5, 0, 1);
+      const hx = this.width * 0.16;
+      const hy = this.height * 0.72;
+      const hr = input._stickMaxRadius() * sx;
+      ctx.save();
+      ctx.strokeStyle = `rgba(205, 28, 24, ${(0.22 * fade).toFixed(3)})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(hx, hy, hr, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (input.joystickActive) {
+      const ox = input.moveOriginX * sx;
+      const oy = input.moveOriginY * sy;
+      const cx = input.moveCurX * sx;
+      const cy = input.moveCurY * sy;
+      const r  = input.moveMaxRadius * sx;
+
+      ctx.fillStyle = "rgba(205, 28, 24, 0.08)";
+      ctx.strokeStyle = "rgba(205, 28, 24, 0.45)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(ox, oy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(255, 168, 150, 0.75)";
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (input.aimTouchActive) {
+      const ox = input.aimOriginX * sx;
+      const oy = input.aimOriginY * sy;
+      const cx = input.aimCurX * sx;
+      const cy = input.aimCurY * sy;
+      const r  = input.aimMaxRadius * sx;
+
+      ctx.fillStyle = "rgba(148, 0, 211, 0.08)";
+      ctx.strokeStyle = "rgba(148, 0, 211, 0.5)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(ox, oy, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(237, 128, 233, 0.75)";
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   _vibrate(ms) {
     if (!this.input?.isMobile) return;
+    const now = performance.now();
+    if (this._lastVibrateTime && now - this._lastVibrateTime < 120) return;
+    this._lastVibrateTime = now;
     try {
       if (navigator.vibrate) navigator.vibrate(ms);
     } catch (e) {  }

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0, viewport-fit=cover" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -60,11 +60,8 @@
   </div>
 
   <div id="mobileControls" class="mobile-ui" aria-hidden="true">
-    <div id="joystick" class="joystick" role="presentation">
-      <div class="joystick__knob"></div>
-    </div>
-    <button id="shootBtn" class="btn btn--shoot" aria-label="Shoot">FIRE</button>
     <button id="weaponBtn" class="btn btn--weapon" aria-label="Switch Weapon">GUN</button>
+    <button id="mobileModeBtn" class="btn btn--mobile-mode" aria-label="Toggle Mobile Control Mode">AUTO</button>
     <button id="pauseBtn" class="btn btn--pause" aria-label="Pause / Resume">⏸</button>
     <button id="quitBtn"  class="btn btn--quit hidden" aria-label="Quit to Menu">⌂</button>
   </div>
@@ -131,9 +128,9 @@
         <section id="howtoControlsMobile" class="howto-section">
           <h3 class="howto-heading">Mobile Controls</h3>
           <ul class="howto-list">
-            <li><span class="howto-key">Joystick</span> (left side) — Move</li>
-            <li><span class="howto-key">Drag</span> (right side) — Aim</li>
-            <li><span class="howto-key">FIRE</span> button — Shoot</li>
+            <li><span class="howto-key">Left Half</span> — Floating Move Stick (tilt for speed)</li>
+            <li><span class="howto-key">Right Half</span> — Floating Aim Stick (auto-aims when released in AUTO)</li>
+            <li><span class="howto-key">AUTO / TWIN</span> — Toggle Auto-Aim + Auto-Fire vs Manual Twin-Stick</li>
             <li><span class="howto-key">Weapon</span> button — Cycle weapon</li>
             <li><span class="howto-key">⏸</span> — Pause</li>
             <li><span class="howto-key">⌂</span> — Quit to menu (while paused)</li>
@@ -203,6 +200,15 @@
             <input type="checkbox" id="colorblindToggle" />
             <span class="howto-text">Remaps enemy colors and health bars to a deuteranopia/protanopia-safe palette.</span>
           </label>
+        </section>
+
+        <section class="howto-section">
+          <h3 class="howto-heading">Mobile Controls</h3>
+          <div class="a11y-row a11y-row--options" id="mobileControlModeOptions" role="group" aria-label="Mobile control mode">
+            <button type="button" class="btn a11y-option" data-mobile-mode="auto">Auto-Aim</button>
+            <button type="button" class="btn a11y-option" data-mobile-mode="twinstick">Twin-Stick</button>
+          </div>
+          <p class="howto-text">Auto-Aim tracks &amp; fires automatically when your right thumb is lifted; drag right half to override. Twin-Stick requires manual right-stick aiming to fire.</p>
         </section>
       </div>
     </div>

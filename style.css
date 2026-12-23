@@ -115,9 +115,7 @@ body {
   height: 100vh;
   z-index: 1;
   cursor: crosshair;
-  
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
+  touch-action: none;
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -584,80 +582,19 @@ button:active {
   display: block;
 }
 
-.joystick {
-  position: absolute;
-  bottom: calc(44px * var(--ui-scale));
-  left: calc(44px * var(--ui-scale));
-  width: calc(120px * var(--ui-scale));
-  height: calc(120px * var(--ui-scale));
-  background: rgba(205, 28, 24, 0.06);
-  border: 2px solid rgba(205, 28, 24, 0.25);
-  border-radius: 50%;
-  pointer-events: auto;
-  touch-action: none;
-  box-shadow: 0 0 24px rgba(205, 28, 24, 0.1);
-  transition: border-color var(--dur-fast);
-}
-
-.joystick:active,
-.joystick--active {
-  border-color: rgba(205, 28, 24, 0.6);
-  box-shadow: 0 0 24px rgba(205, 28, 24, 0.35);
-}
-
-.joystick__knob {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 48%;
-  height: 48%;
-  background: radial-gradient(circle at 35% 35%, rgba(205, 28, 24, 0.9), rgba(205, 28, 24, 0.4));
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
-  box-shadow: 0 0 12px rgba(205, 28, 24, 0.5);
-  transition: width var(--dur-fast), height var(--dur-fast);
-  
-  will-change: transform;
-}
-
-.btn--shoot {
-  position: absolute;
-  bottom: calc(44px * var(--ui-scale));
-  right: calc(44px * var(--ui-scale));
-  width: calc(90px * var(--ui-scale));
-  height: calc(90px * var(--ui-scale));
-  border-radius: 50%;
-  background: var(--col-accent-dim);
-  border: 2px solid rgba(148, 0, 211, 0.5);
-  color: var(--col-text);
-  font-family: var(--font-display);
-  font-size: calc(0.7rem * var(--ui-scale) * var(--text-scale));
-  letter-spacing: 2px;
-  pointer-events: auto;
-  backdrop-filter: blur(6px);
-  box-shadow: var(--glow-accent);
-  transition: background var(--dur-fast), box-shadow var(--dur-fast);
-}
-
-.btn--shoot:active {
-  background: var(--col-accent);
-  box-shadow: var(--glow-accent), 0 0 32px rgba(148, 0, 211, 0.7);
-}
-
 .btn--pause {
   position: absolute;
-  top: calc(20px * var(--ui-scale));
-  right: calc(20px * var(--ui-scale));
+  top: calc(16px * var(--ui-scale) + env(safe-area-inset-top, 0px));
+  right: calc(16px * var(--ui-scale) + env(safe-area-inset-right, 0px));
   width: calc(52px * var(--ui-scale));
   height: calc(52px * var(--ui-scale));
   border-radius: 50%;
-  background: rgba(205, 28, 24, 0.08);
-  border: 2px solid rgba(205, 28, 24, 0.35);
+  background: rgba(20, 4, 13, 0.72);
+  border: 2px solid rgba(205, 28, 24, 0.45);
   color: var(--col-primary);
   font-size: calc(1.3rem * var(--ui-scale) * var(--text-scale));
   pointer-events: auto;
-  backdrop-filter: blur(6px);
+  touch-action: none;
   box-shadow: var(--glow-primary);
   display: flex;
   align-items: center;
@@ -670,19 +607,51 @@ button:active {
   box-shadow: var(--glow-primary), 0 0 32px rgba(205, 28, 24, 0.5);
 }
 
+.btn--mobile-mode {
+  position: absolute;
+  top: calc(16px * var(--ui-scale) + env(safe-area-inset-top, 0px));
+  right: calc(78px * var(--ui-scale) + env(safe-area-inset-right, 0px));
+  min-width: 54px;
+  height: calc(52px * var(--ui-scale));
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(20, 4, 13, 0.72);
+  border: 1px solid rgba(148, 0, 211, 0.45);
+  color: var(--col-text);
+  font-family: var(--font-display);
+  font-size: calc(0.68rem * var(--text-scale));
+  letter-spacing: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+  box-shadow: var(--glow-accent);
+  transition: background var(--dur-fast), border-color var(--dur-fast), opacity var(--dur-fast);
+}
+
+.btn--mobile-mode.is-twinstick {
+  border-color: rgba(255, 168, 150, 0.65);
+  color: var(--warm-glow);
+}
+
+.btn--mobile-mode:active {
+  background: rgba(148, 0, 211, 0.3);
+}
+
 .btn--quit {
   position: absolute;
-  top: calc(82px * var(--ui-scale));
-  right: calc(20px * var(--ui-scale));
+  top: calc(78px * var(--ui-scale) + env(safe-area-inset-top, 0px));
+  right: calc(16px * var(--ui-scale) + env(safe-area-inset-right, 0px));
   width: calc(52px * var(--ui-scale));
   height: calc(52px * var(--ui-scale));
   border-radius: 50%;
-  background: rgba(148, 0, 211, 0.08);
-  border: 2px solid rgba(148, 0, 211, 0.35);
+  background: rgba(20, 4, 13, 0.72);
+  border: 2px solid rgba(148, 0, 211, 0.45);
   color: var(--col-accent);
   font-size: calc(1.2rem * var(--ui-scale) * var(--text-scale));
   pointer-events: auto;
-  backdrop-filter: blur(6px);
+  touch-action: none;
   box-shadow: var(--glow-accent);
   display: flex;
   align-items: center;
@@ -695,11 +664,6 @@ button:active {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .btn--shoot:hover {
-    background: rgba(148, 0, 211, 0.22);
-    box-shadow: var(--glow-accent), 0 0 28px rgba(148, 0, 211, 0.35);
-  }
-
   .btn--pause:hover {
     background: rgba(205, 28, 24, 0.18);
   }
@@ -709,17 +673,15 @@ button:active {
   }
 }
 
-.mobile-ui.paused .joystick,
-.mobile-ui.paused .btn--shoot,
-.mobile-ui.paused .btn--weapon {
+.mobile-ui.paused .btn--weapon,
+.mobile-ui.paused .btn--mobile-mode {
   opacity: 0.25;
   pointer-events: none;
   transition: opacity var(--dur-fast);
 }
 
-.mobile-ui.game-over .joystick,
-.mobile-ui.game-over .btn--shoot,
 .mobile-ui.game-over .btn--weapon,
+.mobile-ui.game-over .btn--mobile-mode,
 .mobile-ui.game-over .btn--pause {
   display: none;
 }
@@ -761,38 +723,30 @@ button:active {
     --ui-scale: 0.75;
   }
 
-  .joystick {
-    width: 90px;
-    height: 90px;
-    bottom: 16px;
-    left: 16px;
-  }
-
-  .btn--shoot {
-    width: 70px;
-    height: 70px;
-    bottom: 16px;
-    right: 16px;
-  }
-
   .btn--pause {
-    top: 10px;
-    right: 10px;
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    right: calc(10px + env(safe-area-inset-right, 0px));
     width: 44px;
     height: 44px;
   }
 
-  
-  .btn--weapon {
-    top: 10px;
-    right: 62px;
-    width: 58px;
+  .btn--mobile-mode {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    right: calc(62px + env(safe-area-inset-right, 0px));
+    min-width: 54px;
     height: 44px;
   }
 
+  .btn--weapon {
+    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+    right: calc(16px + env(safe-area-inset-right, 0px));
+    width: 58px;
+    height: 54px;
+  }
+
   .btn--quit {
-    top: 62px;
-    right: 10px;
+    top: calc(62px + env(safe-area-inset-top, 0px));
+    right: calc(10px + env(safe-area-inset-right, 0px));
     width: 44px;
     height: 44px;
   }
@@ -1154,17 +1108,19 @@ button:active {
 }
 
 /* ─────────────────────────────────────────────────────────────
-   C3. WEAPON SWITCH BUTTON — top-right mobile UI
+   C3. WEAPON SWITCH BUTTON — lower-right thumb arc (mobile UI)
    ───────────────────────────────────────────────────────────── */
 .btn--weapon {
   position: absolute;
-  top: calc(20px * var(--ui-scale));
-  right: calc(84px * var(--ui-scale));
-  width: calc(72px * var(--ui-scale));
-  height: calc(52px * var(--ui-scale));
-  border-radius: var(--radius-sm);
-  background: rgba(205, 28, 24, 0.08);
-  border: 1px solid rgba(205, 28, 24, 0.35);
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  right: calc(16px + env(safe-area-inset-right, 0px));
+  min-width: 54px;
+  min-height: 54px;
+  width: calc(64px * var(--ui-scale));
+  height: calc(56px * var(--ui-scale));
+  border-radius: 50%;
+  background: rgba(20, 4, 13, 0.76);
+  border: 2px solid rgba(205, 28, 24, 0.45);
   color: var(--warm-glow);
   font-family: var(--font-display);
   font-size: calc(0.65rem * var(--text-scale));
@@ -1172,9 +1128,9 @@ button:active {
   display: flex;
   align-items: center;
   justify-content: center;
-  backdrop-filter: blur(6px);
   box-shadow: var(--glow-primary);
   pointer-events: auto;
+  touch-action: none;
   transition: background var(--dur-fast), opacity var(--dur-fast);
 }
 
