@@ -61,9 +61,10 @@ built for flawless high-Hz performance, entirely hand-rolled:
 - **Swept-Circle CCD Collision** — fast bullets and entities resolve with continuous collision detection so nothing tunnels through at speed
 - **SpatialHash Broad-Phase** — O(N) collision queries via a spatial hash grid with pooled bucket arrays, zero per-tick GC allocation
 - **GameFSM State Management** — a finite state machine drives menu, playing, paused, level-up, ascension, and game-over transitions, with fault-tolerant save/resume hooked to tab visibility
-- **GlowCache Pre-Rendering** — every glow effect is pre-rendered to an offscreen canvas and cached by color/size, killing live `shadowBlur` calls
+- **GlowCache Pre-Rendering** — every glow effect is pre-rendered to an offscreen canvas and cached by color/size, eliminating live `shadowBlur` calls in hot entity, boss, pillar, and trail render loops
+- **Zero-GC Hot Loops & Cached Assets** — cached `BackgroundLayer` grid pattern, pre-allocated `TrailManager` ring slots with 3-bucket stroke alpha rendering, persistent `_combatCtx` / `_waveCtx` / `_enemyIndexMap` buffers (zero per-tick wrapper/map allocations), and a shared procedural noise `AudioBuffer`
 - **Adaptive Performance Budgeting** — a rolling frame-time watchdog detects `hardwareConcurrency` and struggling hardware, triggering a one-way `lowPowerMode` that trims particles and glow without interrupting play
-- **Advanced Memory Pooling & Compaction** — bullets, particles, and floating damage numbers run through custom object pools; dead entities are bulk-compacted, trail buffers use a pre-allocated ring buffer instead of `Array.shift()`
+- **Advanced Memory Pooling & Compaction** — bullets, particles, and floating damage numbers run through custom object pools; dead entities are bulk-compacted, and active in-game HUD buttons omit live `backdrop-filter` blur over the canvas
 - **Batched Rendering Passes** — `ctx.save()`/`restore()` grouped by category to cut draw-call overhead
 
 <br/>
@@ -72,11 +73,11 @@ built for flawless high-Hz performance, entirely hand-rolled:
 
 not a desktop game with touch duct-taped on — mobile is a first-class citizen:
 
-- **device-aware rendering** — downscaled target with nearest-neighbor blit for smooth frame times without a blurry upscale
+- **HiDPI & logical arena scaling** — DPR-capped canvas (`<= 2x`) with `worldScale` guaranteeing at least a `960×540` logical arena on phones, paired with a separate `1:1` CSS-pixel `dpr` pass so HUD text and floating stick rings render razor-sharp directly under your thumbs
+- **compact landscape HUD & safe areas** — on `< 500px` landscape screens, the top-left HUD collapses into a `<= 46px` horizontal strip offset by `env(safe-area-inset-*)`, keeping the left move zone clear
 - **orientation lock + rotate prompt** — locks landscape where supported, prompts if held in portrait
-- **dynamic virtual joystick** — left-side movement with dead-zone filtering; right-side drag-to-aim, manual touch prioritized over auto-aim fallback
-- **reduced particle budgets + auto-aim** — mobile profiles trim particle counts and offer assist for touchscreen play
-- **haptics** — boss kills, explosions, and heavy hits fire `navigator.vibrate` pulses
+- **floating dual-zone twin-stick + AUTO/TWIN toggle** — left half spawns a floating analog move stick (dead-zone curve + soft tether); right half spawns a floating directional aim stick with subtle ±12° LOS aim-assist. Defaults to **AUTO** (smooth auto-aim + auto-fire when your right thumb is lifted, instant manual override on drag) or switch anytime to **TWIN** (manual twin-stick firing)
+- **mobile fairness tuning & haptics** — `0.8×` graze hurtbox, `0.9×` enemy bullet speed, lower-right thumb-arc weapon button, and 120ms-throttled `navigator.vibrate` pulses
 
 <br/>
 
@@ -92,24 +93,24 @@ enemies spawn via a **Threat Budget System** scaling with `Math.min(60, 8 + wave
 - **environmental destruction** — from wave 13 on, the arena targets central cover blocks on a rolling cadence, with a pulsing HUD warning under 30% cover
 - **corruption zones** — spread periodically across the arena (and always from a defeated boss), dealing damage-over-time to player and enemies alike while amplifying specific ascension mods and the ambient audio bed
 
-### end-of-run sequence
-dying triggers a full cinematic: staged death animation → physics-driven debris burst → animated stats card with count-up scoring, medal tiers, and personal-best detection, backed by a composite score formula weighting combo streaks and kill chains.
+### end-of-run summary
+dying displays the **MISSION FAILED** overlay with a **Run Summary** card (Kills, Wave, Time, Level, Most-Used Weapon, and Coins Earned), persists your local leaderboard entry and personal-best Daily Challenge ghost, and enables the Wordle-style **Copy Result** clipboard export on Daily runs.
 
 <br/>
 
 ## ⚔️ arsenal & progression
 
-### weapons — cycle with `E` / `Shift`
-1. **Default Gun** — high fire-rate, reliable single-target damage
-2. **Shotgun (Spread)** — dense 6-pellet burst in a 40° cone, DPS-balanced against the laser at mid-range
-3. **Piercing Laser** — high-velocity cyan bolt punching through up to 4 enemies (6 under Piercing Overload)
+### weapons — cycle with `E` / `Shift` or select directly with `1` / `2` / `3`
+1. **Default Gun (`1`)** — `1.0×` base fire delay, reliable single-target damage
+2. **Shotgun / Spread (`2`)** — `1.35×` fire delay, dense 6-pellet burst in a 40° cone balanced for mid-range burst
+3. **Piercing Laser (`3`)** — `1.25×` fire delay, high-velocity warm-glow (`#FFA896`) bolt punching through up to 4 distinct targets (6 under Piercing Overload)
 
 ### in-run leveling
 kills grant XP. leveling up pauses the game for a stackable upgrade:
 
 `⚡ Move Speed` `❤ Max Health` `💥 Damage` `🔥 Fire Rate` `🚀 Bullet Speed` `🎯 Crit Chance` `🩸 Lifesteal`
 
-- **weapon synergies** — stack crit chance high enough on the laser to unlock **⚡ Piercing Overload**, or lifesteal high enough during a rage buff to trigger **🩸 Vampiric Rage**
+- **weapon synergies** *(tier 3+)* — stack Crit Chance on Laser to unlock **⚡ Piercing Overload**, Lifesteal during Rage for **🩸 Vampiric Rage**, or Fire Rate on Laser for **☢ Overcharged Beam**
 - **build mods** *(from level 3)* — pick a defining trait for the run: **☣️ Corrosive Rounds** (kills leave a corruption pulse, -10% damage), **🎱 Kinetic Overload** (25% ricochet chance on non-crits, -5% crit), or **💀 Glass Cannon Core** (+40% damage, -25% max HP)
 
 ### 🌳 ascension — three branching trees, three tiers deep
@@ -132,15 +133,17 @@ coins earned from wave completion and survival time carry over between runs, spe
 
 ## 👾 enemy bestiary
 
+*(Blood Orchid default palette; see Accessibility for Colorblind-Safe Palette & Shape-Only Enemy ID toggles)*
+
 | type | look | behavior |
 |---|---|---|
-| **Normal** | 🟢 green square | standard rusher, balanced HP/speed |
-| **Rusher** | 🔴 red triangle | fragile, incredibly fast, proximity melee |
-| **Fast** | 🟡 yellow triangle | agile hit-and-run flanker |
-| **Ranged** | 🌐 cyan octagon | holds distance, LoS raycasting, orbital strafing |
-| **Spread** | 🟣 purple pentagon | fires a deadly 3-way bullet spread |
-| **Exploder** | 🟠 orange square | detonates on proximity, massive AoE + screen shake |
-| **Tank** | 🔵 blue hexagon | slow behemoth, 250% base HP, heavy melee |
+| **Normal** | 🟥 crimson square (`#CD1C18`) | standard rusher, balanced HP/speed |
+| **Rusher** | 🔺 deep crimson triangle (`#9B1313`) | fragile, incredibly fast, proximity melee |
+| **Fast** | 🔸 warm-glow triangle (`#FFA896`) | agile hit-and-run flanker |
+| **Ranged** | 🩷 magenta octagon (`#ED80E9`) | holds distance, LoS raycasting, orbital strafing |
+| **Spread** | 🛑 deep crimson pentagon (`#9B1313`) | fires a deadly 3-way bullet spread |
+| **Exploder** | 🟧 coral-red square (`#E66257`) | detonates on proximity, massive AoE + screen shake |
+| **Tank** | 🟣 electric-violet hexagon (`#9400D3`) | slow behemoth, 250% base HP, heavy melee |
 
 ### ☠️ boss encounters
 every 5th wave halts standard spawning for a three-phase fight, and death seeds a fresh corruption zone on the spot:
@@ -155,9 +158,9 @@ every 5th wave halts standard spawning for a three-phase fight, and death seeds 
 
 **zero audio files.** everything's synthesized live via the Web Audio API (`OscillatorNode`, `BiquadFilterNode`, `GainNode`):
 
-- **dynamic ambient bed** — detuned drones with a slow breathing LFO scaling with wave progress, enemy density, *and* live corruption-zone coverage
-- **SFX jitter** — randomized frequency sweeps on hit/shoot SFX to dodge auditory fatigue
-- **hit-stop** — boss deaths and heavy explosions briefly freeze the physics accumulator and thud the camera, paired with mobile vibration
+- **dynamic ambient bed** — detuned drones with a slow breathing LFO scaling with wave progress, enemy density, *and* live corruption-zone coverage, automatically suspended on tab hide and resumed on return
+- **SFX jitter & shared noise buffer** — randomized frequency sweeps on hit/shoot SFX to dodge auditory fatigue, reusing a single cached procedural white-noise `AudioBuffer`
+- **hit-stop** — boss deaths and heavy explosions briefly freeze the physics accumulator and thud the camera, paired with 120ms-throttled mobile vibration
 
 <br/>
 
@@ -170,7 +173,7 @@ the menu keeps things clean — everything non-essential lives behind its own mo
 | 🏆 | **Leaderboard** — local high scores |
 | 🛠 | **Upgrades** — the persistent Upgrade Depot |
 | ❓ | **How to Play** — objective, controls, weapons, upgrades |
-| ⚙ | **Accessibility** — shake intensity, text scale, shape ID, colorblind palette |
+| ⚙ | **Accessibility** — shake intensity, text scale, shape ID, colorblind palette, mobile control mode |
 | 🔊 | mute toggle |
 
 plus a callsign field, a **DEPLOY** button, and a **Daily Challenge** toggle showing today's date, your streak, and a rolling history strip of past results.
@@ -185,17 +188,19 @@ plus a callsign field, a **DEPLOY** button, and a **Daily Challenge** toggle sho
 | move | `W` `A` `S` `D` |
 | aim | `mouse` or `arrow keys` *(arrows override mouse while held)* |
 | fire | `left click` or `space` |
-| switch weapon | `E` or `Shift` |
+| cycle weapon | `E` or `Shift` |
+| select weapon directly | `1` (Gun) · `2` (Shotgun) · `3` (Laser) |
 | pause | `Esc` |
 | quit to menu | `Q` *(while paused)* |
 
 ### mobile
 | action | control |
 |---|---|
-| move | left-side virtual joystick |
-| aim | right-side touch & drag |
-| fire | `FIRE` button *(or auto-fire while moving)* |
-| switch weapon | weapon button |
+| move | left half — floating analog stick *(dead-zone curve + soft tether)* |
+| aim | right half — floating directional stick *(±12° LOS aim-assist)* |
+| fire | `AUTO` mode auto-aims & fires when right thumb lifted *(drag right half to override)*; `TWIN` mode fires past 25% right-stick deflection |
+| aim mode toggle | `AUTO` / `TWIN` button *(top-right safe area)* |
+| switch weapon | lower-right thumb-arc weapon button |
 | pause | `⏸` |
 | quit to menu | `⌂` *(while paused)* |
 
@@ -226,11 +231,12 @@ typeset in **Cinzel** for display headings and **Barlow Condensed** for UI text,
 - 🔠 **HUD text scale** — Normal / Large / X-Large
 - ▲ **shape-only enemy ID** — thicker high-contrast outlines so enemy type reads from silhouette alone
 - 🎨 **colorblind-safe palette** — deuteranopia/protanopia-safe remap for enemies and health bars
+- 📱 **mobile control mode** — switch between `Auto-Aim` (default) and manual `Twin-Stick` (also accessible via the in-game `AUTO`/`TWIN` HUD button)
 - **reduced motion compliance** — hooks `prefers-reduced-motion` to auto-dampen shake, particles, and hit-stop flashes
 
 **other UI touches:**
-- glassmorphism overlays — `backdrop-filter: blur` + glowing borders across every modal
-- colorblind-friendly powerup glyphs (`✚` health, `✦` XP, `◈` shield), independent of color
+- glassmorphism overlays — `backdrop-filter: blur` + glowing borders across menu modals (kept off active in-game HUD buttons for 60fps mobile performance)
+- colorblind-friendly powerup glyphs (`+` health, `✦` XP, `◈` shield, `Ξ` triple shot, `»` speed boost, `✹` rage), independent of color
 - responsive docking — floating panels reparent into normal flow on small/landscape viewports
 - zero-cost dev HUD — backtick (`` ` ``) toggles a frametime/entity-count overlay, fully stripped from the loop when off
 
