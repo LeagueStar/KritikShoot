@@ -4,6 +4,8 @@
 :root {
   --ui-scale: 1;
   --text-scale: 1;
+  --sat: env(safe-area-inset-top, 0px);
+  --sal: env(safe-area-inset-left, 0px);
   --void-bg:        #14040D;
   --panel-surface:  #2A0A1C;
   --primary:        #CD1C18;
@@ -111,8 +113,8 @@ body {
   display: block;
   position: fixed;
   inset: 0;
-  width: 100vw;
-  height: 100vh;
+  width: 100dvw;
+  height: 100dvh;
   z-index: 1;
   cursor: crosshair;
   touch-action: none;
@@ -1157,7 +1159,7 @@ button:active {
   width: 84px;
   height: 44px;
   border-radius: var(--radius-sm);
-  background: rgba(205, 28, 24, 0.08);
+  background: rgba(20, 4, 13, 0.72);
   border: 1px solid rgba(205, 28, 24, 0.35);
   color: var(--warm-glow);
   font-family: var(--font-display);
@@ -1165,7 +1167,6 @@ button:active {
   letter-spacing: 1px;
   align-items: center;
   justify-content: center;
-  backdrop-filter: blur(6px);
   box-shadow: var(--glow-primary);
   pointer-events: auto;
   transition: background var(--dur-fast), box-shadow var(--dur-fast), opacity var(--dur-fast);

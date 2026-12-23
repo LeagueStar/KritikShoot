@@ -581,8 +581,9 @@ const GlowCache = {
 
 // ── BackgroundLayer ─────────────────────────────────────────────
 const BackgroundLayer = {
-  _gridTile:  null,
-  _vignette:  null,
+  _gridTile:    null,
+  _gridPattern: null,
+  _vignette:    null,
   _scrollX: 0, _scrollY: 0,
 
   _buildGridTile() {
@@ -597,6 +598,7 @@ const BackgroundLayer = {
     octx.moveTo(0, 0.5);   octx.lineTo(size, 0.5);
     octx.stroke();
     this._gridTile = oc;
+    this._gridPattern = null;
   },
 
   _buildVignette(width, height, color) {
@@ -616,12 +618,13 @@ const BackgroundLayer = {
 
   draw(ctx, width, height, dt, waveLevel, bossActive) {
     if (!this._gridTile) this._buildGridTile();
+    if (!this._gridPattern) this._gridPattern = ctx.createPattern(this._gridTile, "repeat");
 
     this._scrollX = (this._scrollX + dt * 6) % 64;
     this._scrollY = (this._scrollY + dt * 3) % 64;
     ctx.save();
     ctx.translate(-this._scrollX, -this._scrollY);
-    ctx.fillStyle = ctx.createPattern(this._gridTile, "repeat");
+    ctx.fillStyle = this._gridPattern;
     ctx.fillRect(0, 0, width + 64, height + 64);
     ctx.restore();
 
@@ -643,7 +646,8 @@ class TrailManager {
   }
 
   register(entity, color) {
-    const pts = new Array(this._maxLen).fill(null);
+    const pts = new Array(this._maxLen);
+    for (let i = 0; i < this._maxLen; i++) pts[i] = { x: 0, y: 0 };
     this._trails.set(entity, { pts, color, writeIdx: 0, count: 0 });
   }
 
@@ -654,35 +658,55 @@ class TrailManager {
   push(entity) {
     const t = this._trails.get(entity);
     if (!t) return;
-    t.pts[t.writeIdx % this._maxLen] = { x: entity.x, y: entity.y };
+    const slot = t.pts[t.writeIdx % this._maxLen];
+    slot.x = entity.x;
+    slot.y = entity.y;
     t.writeIdx++;
     if (t.count < this._maxLen) t.count++;
   }
 
-  draw(ctx, lowPower = false) {
+  draw(ctx) {
+    ctx.lineWidth = 2;
+    ctx.lineCap   = "round";
+    ctx.lineJoin  = "round";
     for (const [, t] of this._trails) {
-      if (t.count < 2) continue;
-      ctx.save();
-      if (lowPower) {
-        ctx.shadowBlur = 0;
-      } else {
-        ctx.shadowColor = t.color;
-        ctx.shadowBlur  = 8;
-      }
+      const count = t.count;
+      if (count < 2) continue;
       ctx.strokeStyle = t.color;
-      ctx.lineWidth   = 2;
-      ctx.lineCap     = "round";
-      ctx.lineJoin    = "round";
+      const start = count < this._maxLen ? 0 : t.writeIdx % this._maxLen;
+      const b1 = Math.max(1, Math.floor(count / 3));
+      const b2 = Math.max(b1 + 1, Math.floor((count * 2) / 3));
+
+      ctx.globalAlpha = 0.2;
       ctx.beginPath();
-      const start = t.count < this._maxLen ? 0 : t.writeIdx % this._maxLen;
-      for (let i = 0; i < t.count; i++) {
+      for (let i = 0; i <= b1; i++) {
         const pt = t.pts[(start + i) % this._maxLen];
-        ctx.globalAlpha = ((i + 1) / t.count) * 0.65;
         if (i === 0) ctx.moveTo(pt.x, pt.y);
         else         ctx.lineTo(pt.x, pt.y);
       }
       ctx.stroke();
-      ctx.restore();
+
+      if (b2 > b1) {
+        ctx.globalAlpha = 0.42;
+        ctx.beginPath();
+        for (let i = b1; i <= b2 && i < count; i++) {
+          const pt = t.pts[(start + i) % this._maxLen];
+          if (i === b1) ctx.moveTo(pt.x, pt.y);
+          else          ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+      }
+
+      if (b2 < count - 1) {
+        ctx.globalAlpha = 0.65;
+        ctx.beginPath();
+        for (let i = b2; i < count; i++) {
+          const pt = t.pts[(start + i) % this._maxLen];
+          if (i === b2) ctx.moveTo(pt.x, pt.y);
+          else          ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.stroke();
+      }
     }
     ctx.globalAlpha = 1;
   }
@@ -695,10 +719,34 @@ class TrailManager {
 class AudioEngine {
   constructor() {
     this._ctx = null;
+    this._noiseBuffer = null;
     try { this.muted = localStorage.getItem("ks_muted") === "true"; }
     catch { this.muted = false; }
     this._ambientNodes = null;
     this._ambientLevel = 0;
+  }
+
+  _getNoiseBuffer(ctx) {
+    if (!this._noiseBuffer || this._noiseBuffer.sampleRate !== ctx.sampleRate) {
+      const len = Math.floor(ctx.sampleRate * 0.25);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      this._noiseBuffer = buf;
+    }
+    return this._noiseBuffer;
+  }
+
+  suspend() {
+    if (this._ctx && this._ctx.state === "running") {
+      try { this._ctx.suspend(); } catch {}
+    }
+  }
+
+  resume() {
+    if (this._ctx && this._ctx.state === "suspended" && !this.muted) {
+      try { this._ctx.resume(); } catch {}
+    }
   }
 
   _getCtx() {
@@ -844,18 +892,14 @@ class AudioEngine {
       osc.start(ctx.currentTime);
       osc.stop(ctx.currentTime + 0.31);
 
-      const bufLen   = ctx.sampleRate * 0.15;
-      const buffer   = ctx.createBuffer(1, bufLen, ctx.sampleRate);
-      const data     = buffer.getChannelData(0);
-      for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
       const src      = ctx.createBufferSource();
-      src.buffer     = buffer;
+      src.buffer     = this._getNoiseBuffer(ctx);
       const noiseGain = ctx.createGain();
       noiseGain.gain.setValueAtTime(0.25, ctx.currentTime);
       noiseGain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
       src.connect(noiseGain);
       noiseGain.connect(ctx.destination);
-      src.start(ctx.currentTime);
+      src.start(ctx.currentTime, 0, 0.15);
       src.onended = () => noiseGain.disconnect();
       return osc;
     }, 0.31);
@@ -863,13 +907,8 @@ class AudioEngine {
 
   playEnemyDeath() {
     this._play((ctx, gain) => {
-      const bufLen = ctx.sampleRate * 0.18;
-      const buffer = ctx.createBuffer(1, bufLen, ctx.sampleRate);
-      const data   = buffer.getChannelData(0);
-      for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
-
       const src    = ctx.createBufferSource();
-      src.buffer   = buffer;
+      src.buffer   = this._getNoiseBuffer(ctx);
 
       const bpf    = ctx.createBiquadFilter();
       bpf.type     = "bandpass";
@@ -881,7 +920,7 @@ class AudioEngine {
 
       src.connect(bpf);
       bpf.connect(gain);
-      src.start(ctx.currentTime);
+      src.start(ctx.currentTime, 0, 0.18);
       return src;
     }, 0.19);
   }
@@ -1289,6 +1328,7 @@ class Player {
     this._lockedTarget = null;
   }
 
+  get hurtboxSize() { return this.game.input?.isMobile ? this.size * 0.8 : this.size; }
   get maxHealth()  {
     let h = CONFIG.PLAYER_BASE_HEALTH + this.upgrades.health * 20 + this.game.meta.getBonus("health");
     if (this.mods.glassCannonCore) h *= 0.75;
@@ -1680,16 +1720,19 @@ class Player {
     ctx.drawImage(glow.canvas, -glow.half, -glow.half);
     ctx.globalAlpha = 1.0;
 
-    const flicker   = 0.8 + Math.sin(this.game.gameTime * 40) * 0.2;
-    const flameGrad = ctx.createLinearGradient(-s * 0.25, 0, -s * 1.1 * flicker, 0);
-    flameGrad.addColorStop(0, `rgba(255,168,150,${0.95 * flicker})`);
-    flameGrad.addColorStop(0.5, `rgba(205,28,24,${0.6 * flicker})`);
-    flameGrad.addColorStop(1, "rgba(155,19,19,0)");
-    ctx.fillStyle = flameGrad;
+    const flicker = 0.8 + Math.sin(this.game.gameTime * 40) * 0.2;
+    ctx.fillStyle = `rgba(205,28,24,${(0.55 * flicker).toFixed(2)})`;
     ctx.beginPath();
     ctx.moveTo(-s * 0.22,  s * 0.18);
     ctx.lineTo(-s * 1.1 * flicker, 0);
     ctx.lineTo(-s * 0.22, -s * 0.18);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = `rgba(255,168,150,${(0.85 * flicker).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.22,  s * 0.10);
+    ctx.lineTo(-s * 0.72 * flicker, 0);
+    ctx.lineTo(-s * 0.22, -s * 0.10);
     ctx.closePath();
     ctx.fill();
 
@@ -1815,7 +1858,7 @@ class Enemy {
 
     if ((this.type === "tank" || this.type === "rusher") && player.alive) {
       const meleeDSq = Utils.distSq(this.x, this.y, player.x, player.y);
-      const meleeMinD = this.size + player.size;
+      const meleeMinD = this.size + player.hurtboxSize;
       if (meleeDSq < meleeMinD * meleeMinD) {
         const sinceLastMelee = this.game.gameTime - this._lastMeleeHit;
         if (sinceLastMelee >= this.meleeCooldown) {
@@ -1865,11 +1908,12 @@ class Enemy {
         ? [shootAngle, shootAngle - 0.28, shootAngle + 0.28]
         : [shootAngle];
 
+      const bSpd = CONFIG.ENEMY_BULLET_SPEED * (this.game.input?.isMobile ? 0.9 : 1);
       for (const ang of angles) {
         const b = this.game.bulletPool.get();
         b.init(this.x, this.y,
-          Math.cos(ang) * CONFIG.ENEMY_BULLET_SPEED,
-          Math.sin(ang) * CONFIG.ENEMY_BULLET_SPEED,
+          Math.cos(ang) * bSpd,
+          Math.sin(ang) * bSpd,
           5 * this.game.uiScale, this.color, this.damage, true);
         this.game.bullets.push(b);
         this.game.trailMgr.register(b, b.color);
@@ -1908,17 +1952,13 @@ class Enemy {
     const shapeOnlyID = this.game.accessibility.shapeOnlyID;
     ctx.strokeStyle = this.color;
     ctx.lineWidth   = shapeOnlyID ? 4 : 2.5;
-    ctx.shadowColor = this.color;
-    ctx.shadowBlur  = 14;
     ctx.stroke();
     if (shapeOnlyID) {
-      ctx.shadowBlur  = 0;
       ctx.lineWidth   = 1.5;
       ctx.strokeStyle = "rgba(255,255,255,0.9)";
       ctx.stroke();
     }
 
-    ctx.shadowBlur  = 10;
     ctx.fillStyle   = this.color;
     ctx.globalAlpha = 0.5 + Math.sin(t * 6 + this.x) * 0.25;
     ctx.beginPath();
@@ -1927,21 +1967,6 @@ class Enemy {
     ctx.globalAlpha = 1;
 
     ctx.restore();
-
-    if (this.hp < this.maxHp && this.maxHp > 0) {
-      const barW = s * 2.2;
-      const barH = 4;
-      const barX = rx - barW / 2;
-      const barY = ry - s - 10;
-      const frac = Math.max(0, this.hp / this.maxHp);
-      ctx.save();
-      ctx.globalAlpha = 0.85;
-      ctx.fillStyle   = "rgba(42,10,28,0.6)"; 
-      ctx.fillRect(barX, barY, barW, barH);
-      ctx.fillStyle = frac < 0.3 ? "#FFA896" /* --warm-glow: critical flash */ : "#CD1C18" /* --primary */;
-      ctx.fillRect(barX, barY, barW * frac, barH);
-      ctx.restore();
-    }
   }
 }
 
@@ -2017,9 +2042,10 @@ class Boss {
           this._burstShots++;
           const offset = (this._burstShots / this._burstTarget) * Math.PI * 0.5;
           const rings  = 12 + this._radialCount * 2;
+          const mobileBulletMult = this.game.input?.isMobile ? 0.9 : 1;
           for (let i = 0; i < rings; i++) {
             const ang = (i / rings) * Math.PI * 2 + offset;
-            const spd = 220 + this._radialCount * 18;
+            const spd = (220 + this._radialCount * 18) * mobileBulletMult;
             const b   = this.game.bulletPool.get();
             b.init(this.x, this.y,
               Math.cos(ang) * spd, Math.sin(ang) * spd,
@@ -2043,11 +2069,12 @@ class Boss {
         if (sinceShot >= 0.55 && this._phaseTimer < 1.2 && this._hasLineOfSight(player)) {
           this._lastShot = this.game.gameTime;
           const shootAngle = Math.atan2(player.y - this.y, player.x - this.x);
+          const bSpd = 280 * (this.game.input?.isMobile ? 0.9 : 1);
           for (let i = -1; i <= 1; i++) {
             const ang = shootAngle + i * 0.18;
             const b   = this.game.bulletPool.get();
             b.init(this.x, this.y,
-              Math.cos(ang) * 280, Math.sin(ang) * 280,
+              Math.cos(ang) * bSpd, Math.sin(ang) * bSpd,
               6 * this.game.uiScale, "#FFA896", this.damage * 0.7, true);
             this.game.bullets.push(b);
             this.game.trailMgr.register(b, b.color);
@@ -2094,7 +2121,7 @@ class Boss {
 
         if (player.alive) {
           const dSq = Utils.distSq(nx, ny, player.x, player.y);
-          if (dSq < (this.size + player.size) ** 2) {
+          if (dSq < (this.size + player.hurtboxSize) ** 2) {
             if (player.buffs.shield <= 0) {
               player.health -= this.damage * 3;
               this.game.triggerDamageFlash(2.0, true);
@@ -2162,17 +2189,13 @@ class Boss {
     const shapeOnlyID = this.game.accessibility.shapeOnlyID;
     ctx.strokeStyle = drawColor;
     ctx.lineWidth   = shapeOnlyID ? 5 : 3.5;
-    ctx.shadowColor = drawColor;
-    ctx.shadowBlur  = 22;
     ctx.stroke();
     if (shapeOnlyID) {
-      ctx.shadowBlur  = 0;
       ctx.lineWidth   = 2;
       ctx.strokeStyle = "rgba(255,255,255,0.9)";
       ctx.stroke();
     }
 
-    ctx.shadowBlur  = 14;
     ctx.fillStyle   = drawColor;
     ctx.globalAlpha = 0.55 + Math.sin(t * 8) * 0.3;
     ctx.beginPath();
@@ -2196,8 +2219,6 @@ class Boss {
     ctx.font      = `900 ${Math.max(14, 18 * this.game.uiScale)}px ${CONFIG.HUD_FONT_DISPLAY}`;
     ctx.fillStyle = "#9400D3";
     ctx.textAlign = "center";
-    ctx.shadowColor = "#9400D3";
-    ctx.shadowBlur  = 10;
     ctx.fillText("BOSS", rx, barY - 6);
     ctx.restore();
   }
@@ -2410,8 +2431,9 @@ class InputManager {
       if (performance.now() - this._lastTouchTime < 800) return;
       if (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return;
       const rect  = canvas.getBoundingClientRect();
-      this.mouseX = e.clientX - rect.left;
-      this.mouseY = e.clientY - rect.top;
+      const ws    = (this._game && this._game.worldScale) || 1;
+      this.mouseX = (e.clientX - rect.left) / ws;
+      this.mouseY = (e.clientY - rect.top) / ws;
       this._mouseMoved = true;
     });
     window.addEventListener("mousedown", e => {
@@ -3287,147 +3309,195 @@ class UIManager {
   drawHUD(ctx) {
     const g  = this.game;
     const p  = g.player;
+    if (!p) return;
+
+    const screenW = g.cssWidth || g.width;
+    const screenH = g.cssHeight || g.height;
     const s  = g.uiScale * g.accessibility.textScale;
-    const m  = 20 * s;
-    const lh = 28 * s;
     const state = g.fsm.state;
 
     ctx.save();
     ctx.textBaseline = "top";
 
     if (state !== GameState.GAME_OVER) {
-    ctx.font      = `700 ${Math.max(13, 16 * s)}px ${CONFIG.HUD_FONT}`;
-    ctx.fillStyle = CONFIG.HUD_COLOR_MAIN;
-    const bossLabel = g.boss ? "  ☠ BOSS WAVE" : "";
-    const dailyLabel = g.dailyMode ? "  📅 DAILY" : "";
-    ctx.fillStyle = g.boss ? "#9400D3" : CONFIG.HUD_COLOR_MAIN;
-    const progressLabel = g.boss
-      ? `BOSS HP ${Math.max(0, Math.ceil(g.boss.hp))}/${g.boss.maxHp}`
-      : `KILLS ${g.kills}/${g.wave}   ENEMIES ${g.enemies.length}`;
-    ctx.fillText(`WAVE ${g.wave}${bossLabel}${dailyLabel}   ${progressLabel}`, m, m);
+      if (screenH < 500) {
+        // Compact horizontal strip (<= 46px tall) for mobile landscape
+        const topY = Math.max(8, (g.safeTop || 0) + 6);
+        const leftX = Math.max(10, (g.safeLeft || 0) + 10);
+        const fontSize = Math.max(11, Math.round(12 * s));
+        ctx.font = `700 ${fontSize}px ${CONFIG.HUD_FONT}`;
+        const waveText = g.boss
+          ? `W${g.wave} BOSS ${Math.max(0, Math.ceil(g.boss.hp))}/${g.boss.maxHp}`
+          : `W${g.wave} · ${g.kills}/${g.wave} · LV${p.stats.level}`;
+        ctx.fillStyle = g.boss ? "#9400D3" : CONFIG.HUD_COLOR_MAIN;
+        ctx.fillText(waveText, leftX, topY);
 
-    ctx.font      = `600 ${Math.max(12, 14 * s)}px ${CONFIG.HUD_FONT}`;
-    ctx.fillStyle = "rgba(211,211,255,0.7)";
-    ctx.fillText(`Time: ${g.gameTime.toFixed(1)}s   Level ${p.stats.level}`, m, m + lh);
+        const barY = topY + fontSize + 4;
+        const hpW = 92;
+        const hpH = 7;
+        const hpR = Utils.clamp(p.health / p.maxHealth, 0, 1);
+        ctx.fillStyle = CONFIG.HUD_COLOR_HP_BG;
+        this._roundRect(ctx, leftX, barY, hpW, hpH, 3);
+        ctx.fillStyle = (hpR > 0 && hpR <= CONFIG.LOW_HEALTH_THRESHOLD && !g.accessibility.colorblindMode)
+          ? ((0.5 + 0.5 * Math.sin(g.gameTime * 8)) > 0.5 ? "#D3D3FF" : g.getColor("HUD_COLOR_HP_FG"))
+          : g.getColor("HUD_COLOR_HP_FG");
+        if (hpR > 0) this._roundRect(ctx, leftX, barY, hpW * hpR, hpH, 3);
 
-    const showGhostLine = g.dailyMode && !!g.ghostPlayback;
-    if (showGhostLine) {
-      ctx.fillStyle = "#ED80E9";
-      ctx.fillText(`\u{1F47B} Ghost PB: Wave ${g.ghostPlayback.wave}`, m, m + lh * 2);
-    }
+        const xpX = leftX + hpW + 8;
+        const xpW = 68;
+        const xpR = Utils.clamp(p.stats.xp / p.stats.xpToNext, 0, 1);
+        ctx.fillStyle = CONFIG.HUD_COLOR_XP_BG;
+        this._roundRect(ctx, xpX, barY + 1, xpW, 5, 2);
+        ctx.fillStyle = CONFIG.HUD_COLOR_XP_FG;
+        if (xpR > 0) this._roundRect(ctx, xpX, barY + 1, xpW * xpR, 5, 2);
 
-    const paceLineY = m + lh * (showGhostLine ? 3 : 2);
-    let showPaceLine = g._paceDeltaState !== "none";
-    if (showPaceLine) {
-      ctx.font = `700 ${Math.max(12, 14 * s)}px ${CONFIG.HUD_FONT}`;
-      if (g._paceDeltaState === "new") {
-        ctx.fillStyle = g.getColor("PACE_NEW_COLOR");
-        ctx.fillText("\u{1F3C1} New pace record!", m, paceLineY);
+        let bx = xpX + xpW + 10;
+        ctx.font = `700 ${Math.max(10, fontSize - 1)}px ${CONFIG.HUD_FONT}`;
+        for (const key in p.buffs) {
+          if (p.buffs[key] > 0) {
+            const label = `${key.slice(0, 3).toUpperCase()}:${p.buffs[key].toFixed(0)}s`;
+            ctx.fillStyle = CONFIG.POWERUP_COLORS[key] || "#D3D3FF";
+            ctx.fillText(label, bx, barY - 2);
+            bx += ctx.measureText(label).width + 8;
+          }
+        }
       } else {
-        const ahead = g._paceDeltaState === "ahead";
-        ctx.fillStyle = g.getColor(ahead ? "PACE_AHEAD_COLOR" : "PACE_BEHIND_COLOR");
-        const arrow = ahead ? "\u25B2" : "\u25BC";
-        ctx.fillText(`${arrow} ${g._paceDeltaSeconds.toFixed(1)}s ${ahead ? "ahead of" : "behind"} pace`, m, paceLineY);
-      }
-    }
+        const m  = 20 * s;
+        const lh = 28 * s;
 
-    const hbY = m + lh * (showGhostLine ? 3 : 2) + (showPaceLine ? lh + 6 : 6);
-    const hbW = 180 * s;
-    const hbH = 10  * s;
-    const hpR = Utils.clamp(p.health / p.maxHealth, 0, 1);
-    ctx.fillStyle = CONFIG.HUD_COLOR_HP_BG;
-    this._roundRect(ctx, m, hbY, hbW, hbH, 4);
-    if (hpR > 0 && hpR <= CONFIG.LOW_HEALTH_THRESHOLD && !g.accessibility.colorblindMode) {
-      const pulse = 0.5 + 0.5 * Math.sin(g.gameTime * 8);
-      ctx.fillStyle = pulse > 0.5 ? "#D3D3FF" : g.getColor("HUD_COLOR_HP_FG");
-    } else {
-      ctx.fillStyle = g.getColor("HUD_COLOR_HP_FG");
-    }
-    if (hpR > 0) this._roundRect(ctx, m, hbY, hbW * hpR, hbH, 4);
-    ctx.font      = `700 ${Math.max(11, 13 * s)}px ${CONFIG.HUD_FONT}`;
-    ctx.fillStyle = CONFIG.HUD_COLOR_MAIN;
-    ctx.fillText(`HP  ${Math.ceil(p.health)} / ${p.maxHealth}`, m, hbY + hbH + 5);
+        ctx.font      = `700 ${Math.max(13, 16 * s)}px ${CONFIG.HUD_FONT}`;
+        ctx.fillStyle = CONFIG.HUD_COLOR_MAIN;
+        const bossLabel = g.boss ? "  ☠ BOSS WAVE" : "";
+        const dailyLabel = g.dailyMode ? "  📅 DAILY" : "";
+        ctx.fillStyle = g.boss ? "#9400D3" : CONFIG.HUD_COLOR_MAIN;
+        const progressLabel = g.boss
+          ? `BOSS HP ${Math.max(0, Math.ceil(g.boss.hp))}/${g.boss.maxHp}`
+          : `KILLS ${g.kills}/${g.wave}   ENEMIES ${g.enemies.length}`;
+        ctx.fillText(`WAVE ${g.wave}${bossLabel}${dailyLabel}   ${progressLabel}`, m, m);
 
-    const xbY = hbY + hbH + 26 * s;
-    const xbW = 140 * s;
-    const xbH = 6   * s;
-    const xpR = Utils.clamp(p.stats.xp / p.stats.xpToNext, 0, 1);
-    ctx.fillStyle = CONFIG.HUD_COLOR_XP_BG;
-    this._roundRect(ctx, m, xbY, xbW, xbH, 3);
-    ctx.fillStyle = CONFIG.HUD_COLOR_XP_FG;
-    if (xpR > 0) this._roundRect(ctx, m, xbY, xbW * xpR, xbH, 3);
-    ctx.font      = `600 ${Math.max(10, 12 * s)}px ${CONFIG.HUD_FONT}`;
-    ctx.fillStyle = "rgba(237,128,233,0.8)";
-    ctx.fillText(`XP  ${p.stats.xp} / ${p.stats.xpToNext}`, m, xbY + xbH + 4);
+        ctx.font      = `600 ${Math.max(12, 14 * s)}px ${CONFIG.HUD_FONT}`;
+        ctx.fillStyle = "rgba(211,211,255,0.7)";
+        ctx.fillText(`Time: ${g.gameTime.toFixed(1)}s   Level ${p.stats.level}`, m, m + lh);
 
-    let buffY = xbY + xbH + 22 * s;
-    for (const key in p.buffs) {
-      if (p.buffs[key] > 0) {
+        const showGhostLine = g.dailyMode && !!g.ghostPlayback;
+        if (showGhostLine) {
+          ctx.fillStyle = "#ED80E9";
+          ctx.fillText(`\u{1F47B} Ghost PB: Wave ${g.ghostPlayback.wave}`, m, m + lh * 2);
+        }
+
+        const paceLineY = m + lh * (showGhostLine ? 3 : 2);
+        let showPaceLine = g._paceDeltaState !== "none";
+        if (showPaceLine) {
+          ctx.font = `700 ${Math.max(12, 14 * s)}px ${CONFIG.HUD_FONT}`;
+          if (g._paceDeltaState === "new") {
+            ctx.fillStyle = g.getColor("PACE_NEW_COLOR");
+            ctx.fillText("\u{1F3C1} New pace record!", m, paceLineY);
+          } else {
+            const ahead = g._paceDeltaState === "ahead";
+            ctx.fillStyle = g.getColor(ahead ? "PACE_AHEAD_COLOR" : "PACE_BEHIND_COLOR");
+            const arrow = ahead ? "\u25B2" : "\u25BC";
+            ctx.fillText(`${arrow} ${g._paceDeltaSeconds.toFixed(1)}s ${ahead ? "ahead of" : "behind"} pace`, m, paceLineY);
+          }
+        }
+
+        const hbY = m + lh * (showGhostLine ? 3 : 2) + (showPaceLine ? lh + 6 : 6);
+        const hbW = 180 * s;
+        const hbH = 10  * s;
+        const hpR = Utils.clamp(p.health / p.maxHealth, 0, 1);
+        ctx.fillStyle = CONFIG.HUD_COLOR_HP_BG;
+        this._roundRect(ctx, m, hbY, hbW, hbH, 4);
+        if (hpR > 0 && hpR <= CONFIG.LOW_HEALTH_THRESHOLD && !g.accessibility.colorblindMode) {
+          const pulse = 0.5 + 0.5 * Math.sin(g.gameTime * 8);
+          ctx.fillStyle = pulse > 0.5 ? "#D3D3FF" : g.getColor("HUD_COLOR_HP_FG");
+        } else {
+          ctx.fillStyle = g.getColor("HUD_COLOR_HP_FG");
+        }
+        if (hpR > 0) this._roundRect(ctx, m, hbY, hbW * hpR, hbH, 4);
         ctx.font      = `700 ${Math.max(11, 13 * s)}px ${CONFIG.HUD_FONT}`;
-        ctx.fillStyle = CONFIG.POWERUP_COLORS[key] || "#D3D3FF";
-        ctx.fillText(`${key.toUpperCase()}  ${p.buffs[key].toFixed(1)}s`, m, buffY);
-        buffY += lh;
-      }
-    }
+        ctx.fillStyle = CONFIG.HUD_COLOR_MAIN;
+        ctx.fillText(`HP  ${Math.ceil(p.health)} / ${p.maxHealth}`, m, hbY + hbH + 5);
 
-    const synergyLabels = {
-      piercingOverload: "⚡ PIERCING OVERLOAD",
-      vampiricRage:     "🩸 VAMPIRIC RAGE",
-      overchargedBeam:  "☢ OVERCHARGED BEAM",
-    };
-    const synergies = p.getSynergies();
-    for (const key in synergies) {
-      if (synergies[key]) {
-        ctx.font      = `700 ${Math.max(10, 12 * s)}px ${CONFIG.HUD_FONT}`;
-        ctx.fillStyle = "#ED80E9";
-        ctx.fillText(synergyLabels[key], m, buffY);
-        buffY += lh * 0.8;
-      }
-    }
+        const xbY = hbY + hbH + 26 * s;
+        const xbW = 140 * s;
+        const xbH = 6   * s;
+        const xpR = Utils.clamp(p.stats.xp / p.stats.xpToNext, 0, 1);
+        ctx.fillStyle = CONFIG.HUD_COLOR_XP_BG;
+        this._roundRect(ctx, m, xbY, xbW, xbH, 3);
+        ctx.fillStyle = CONFIG.HUD_COLOR_XP_FG;
+        if (xpR > 0) this._roundRect(ctx, m, xbY, xbW * xpR, xbH, 3);
+        ctx.font      = `600 ${Math.max(10, 12 * s)}px ${CONFIG.HUD_FONT}`;
+        ctx.fillStyle = "rgba(237,128,233,0.8)";
+        ctx.fillText(`XP  ${p.stats.xp} / ${p.stats.xpToNext}`, m, xbY + xbH + 4);
 
-    const coverPct = g.coverRemainingPct();
-    if (coverPct < 30) {
-      const pulse = 0.6 + 0.4 * Math.sin(g.gameTime * 6);
-      ctx.font      = `700 ${Math.max(11, 13 * s)}px ${CONFIG.HUD_FONT}`;
-      ctx.fillStyle = `rgba(255,168,150,${pulse})`;
-      ctx.fillText(`\u26A0 COVER ${coverPct}%`, m, buffY);
-      buffY += lh * 0.8;
-    }
+        let buffY = xbY + xbH + 22 * s;
+        for (const key in p.buffs) {
+          if (p.buffs[key] > 0) {
+            ctx.font      = `700 ${Math.max(11, 13 * s)}px ${CONFIG.HUD_FONT}`;
+            ctx.fillStyle = CONFIG.POWERUP_COLORS[key] || "#D3D3FF";
+            ctx.fillText(`${key.toUpperCase()}  ${p.buffs[key].toFixed(1)}s`, m, buffY);
+            buffY += lh;
+          }
+        }
+
+        const synergyLabels = {
+          piercingOverload: "⚡ PIERCING OVERLOAD",
+          vampiricRage:     "🩸 VAMPIRIC RAGE",
+          overchargedBeam:  "☢ OVERCHARGED BEAM",
+        };
+        const synergies = p.getSynergies();
+        for (const key in synergies) {
+          if (synergies[key]) {
+            ctx.font      = `700 ${Math.max(10, 12 * s)}px ${CONFIG.HUD_FONT}`;
+            ctx.fillStyle = "#ED80E9";
+            ctx.fillText(synergyLabels[key], m, buffY);
+            buffY += lh * 0.8;
+          }
+        }
+
+        const coverPct = g.coverRemainingPct();
+        if (coverPct < 30) {
+          const pulse = 0.6 + 0.4 * Math.sin(g.gameTime * 6);
+          ctx.font      = `700 ${Math.max(11, 13 * s)}px ${CONFIG.HUD_FONT}`;
+          ctx.fillStyle = `rgba(255,168,150,${pulse})`;
+          ctx.fillText(`\u26A0 COVER ${coverPct}%`, m, buffY);
+          buffY += lh * 0.8;
+        }
+      }
     } // end: state !== GameState.GAME_OVER
 
     if (state === GameState.PAUSED || state === GameState.LEVEL_UP) {
       ctx.fillStyle = "rgba(0,0,0,0.45)";
-      ctx.fillRect(0, 0, g.width, g.height);
+      ctx.fillRect(0, 0, screenW, screenH);
     }
 
     if (state === GameState.PAUSED) {
       ctx.textAlign = "center";
       ctx.font      = `900 ${Math.max(18, 28 * s)}px ${CONFIG.HUD_FONT_DISPLAY}`;
       ctx.fillStyle = "rgba(148,0,211,0.9)";
-      ctx.fillText("⏸ PAUSED", g.width / 2, g.height / 2 - 28 * s);
+      ctx.fillText("⏸ PAUSED", screenW / 2, screenH / 2 - 28 * s);
       ctx.font      = `600 ${Math.max(13, 17 * s)}px ${CONFIG.HUD_FONT}`;
       ctx.fillStyle = "rgba(211,211,255,0.6)";
-      ctx.fillText("ESC or ⏸ to resume", g.width / 2, g.height / 2 + 8 * s);
+      ctx.fillText("ESC or ⏸ to resume", screenW / 2, screenH / 2 + 8 * s);
       ctx.font      = `600 ${Math.max(11, 14 * s)}px ${CONFIG.HUD_FONT}`;
       ctx.fillStyle = "rgba(211,211,255,0.35)";
-      ctx.fillText("Q — Quit to Main Menu  |  E / Shift — cycle weapon", g.width / 2, g.height / 2 + 34 * s);
+      ctx.fillText("Q — Quit to Main Menu  |  E / Shift — cycle weapon", screenW / 2, screenH / 2 + 34 * s);
 
       const ws = g.player?.weaponShots || { default: 0, spread: 0, laser: 0 };
       const statLine = `Wave ${g.wave} · Kills ${g.kills} · ${g.gameTime.toFixed(1)}s` +
         ` · GUN:${ws.default} SHOT:${ws.spread} LASER:${ws.laser}`;
       ctx.font      = `600 ${Math.max(10, 12 * s)}px ${CONFIG.HUD_FONT}`;
       ctx.fillStyle = "rgba(211,211,255,0.22)";
-      ctx.fillText(statLine, g.width / 2, g.height / 2 + 58 * s);
+      ctx.fillText(statLine, screenW / 2, screenH / 2 + 58 * s);
       ctx.textAlign = "left";
     }
 
     if (state === GameState.GAME_OVER) {
       ctx.fillStyle = "rgba(0,0,0,0.78)";
-      ctx.fillRect(0, 0, g.width, g.height);
+      ctx.fillRect(0, 0, screenW, screenH);
       ctx.textAlign = "center";
       ctx.fillStyle = "#CD1C18";
       ctx.font      = `900 ${Math.max(28, 52 * s)}px ${CONFIG.HUD_FONT_DISPLAY}`;
-      ctx.fillText("MISSION FAILED", g.width / 2, g.height * 0.22);
+      ctx.fillText("MISSION FAILED", screenW / 2, screenH * 0.22);
       ctx.textAlign = "left";
     }
 
@@ -3441,6 +3511,8 @@ class UIManager {
     const t = CONFIG.ONBOARDING_HINT_DURATION - g.gameTime;
     if (t <= 0) return;
 
+    const screenW = g.cssWidth || g.width;
+    const screenH = g.cssHeight || g.height;
     const fade = Utils.clamp(t / 1.5, 0, 1);
     const s    = g.uiScale;
     const text = this._shouldShowMobileUI()
@@ -3452,9 +3524,9 @@ class UIManager {
     ctx.save();
     ctx.textAlign    = "center";
     ctx.textBaseline = "top";
-    ctx.font         = `700 ${Math.max(13, 16 * s)}px ${CONFIG.HUD_FONT}`;
+    ctx.font         = `700 ${Math.max(12, 15 * s)}px ${CONFIG.HUD_FONT}`;
     ctx.fillStyle    = `rgba(211,211,255,${0.85 * fade})`;
-    ctx.fillText(text, g.width / 2, 20 * s);
+    ctx.fillText(text, screenW / 2, (screenH < 500 ? (g.safeTop || 0) + 48 : 20 * s));
     ctx.restore();
   }
 
@@ -3617,10 +3689,12 @@ class WaveSystem {
 class CombatSystem {
   constructor() {
     this._weaponHitCounts = { default: 0, spread: 0, laser: 0 };
+    this._enemyIndexMap   = new Map();
   }
 
   resolveBulletCollisions(ctx) {
-    const enemyIndexMap = new Map();
+    const enemyIndexMap = this._enemyIndexMap;
+    enemyIndexMap.clear();
     for (let i = 0; i < ctx.enemies.length; i++) enemyIndexMap.set(ctx.enemies[i], i);
     const weaponHitsThisFrame = this._weaponHitCounts;
     weaponHitsThisFrame.default = 0;
@@ -3669,7 +3743,7 @@ class CombatSystem {
             hit = true;
           } else {
             const t = Utils.sweepCircle(bx0, by0, b.x, b.y,
-              ctx.player.x, ctx.player.y, b.size + ctx.player.size);
+              ctx.player.x, ctx.player.y, b.size + ctx.player.hurtboxSize);
             if (t >= 0) {
               if (ctx.player.buffs.shield <= 0) {
                 ctx.player.health -= b.damage;
@@ -3814,7 +3888,6 @@ class CombatSystem {
             if (t >= 0) {
               const dmgDealt = b.damage * 0.5;
               ctx.boss.hp -= dmgDealt;
-              ctx.collisionSeenSet.add(ctx.boss);
               ctx.damageNumbers.push(DamageNumber.get(b.x, b.y, Math.ceil(dmgDealt), false, true));
               ctx.spawnParticles(b.x, b.y, b.color, 4);
               if (!b.piercing) hit = true;
@@ -3925,13 +3998,77 @@ class Game {
       });
     }
 
-    this.collisionSeenSet = new Set();
-
     this._pendingDestruction = [];
     this._coverBaseline      = 0;
 
     this._deadBullets   = 0;
     this._deadParticles = 0;
+
+    this.dpr        = 1;
+    this.cssWidth   = window.innerWidth;
+    this.cssHeight  = window.innerHeight;
+    this.worldScale = 1;
+    this.safeTop    = 0;
+    this.safeLeft   = 0;
+
+    const game = this;
+    this._combatCtx = {
+      get bullets()       { return game.bullets; },
+      get enemies()       { return game.enemies; },
+      get boss()          { return game.boss; },
+      get walls()         { return game.walls; },
+      get crates()        { return game.crates; },
+      get player()        { return game.player; },
+      get damageNumbers() { return game.damageNumbers; },
+      get width()         { return game.width; },
+      get height()        { return game.height; },
+      audio: game.audio,
+      spatialHash: game.spatialHash,
+      bulletPool: game.bulletPool,
+      trailMgr: game.trailMgr,
+      fixedStep: game._FIXED_STEP,
+      checkWallCollision: (x, y, size) => game.checkWallCollision(x, y, size),
+      spawnParticles: (x, y, color, count) => game.spawnParticles(x, y, color, count),
+      addShake: (amount, big) => game._addShake(amount, big),
+      triggerHitStop: (frames) => game.triggerHitStop(frames),
+      triggerDamageFlash: (intensity) => game.triggerDamageFlash(intensity),
+      vibrate: (ms) => game._vibrate(ms),
+      handleEnemyDeath: (enemy, index) => game._handleEnemyDeath(enemy, index),
+      triggerCorrosivePulse: (x, y) => game._triggerCorrosivePulse(x, y),
+      isInCorruption: (x, y) => game.isInCorruption(x, y),
+      recordDeadBullet: () => { game._deadBullets++; },
+      setWalls: (arr) => { game.walls = arr; },
+      rebuildWallHash: () => game._rebuildWallHash(),
+    };
+
+    this._waveCtx = {
+      get enemies()             { return game.enemies; },
+      get width()               { return game.width; },
+      get height()              { return game.height; },
+      fsm: game.fsm,
+      rng: () => game.rng(),
+      createEnemy: (x, y, type, wf) => new Enemy(game, x, y, type, wf),
+      createBoss: () => new Boss(game),
+      spawnWalls: () => game._spawnWalls(),
+      scheduleEnvDestruction: () => game.scheduleEnvironmentalDestruction(),
+      schedulePeriodicCorruption: () => game._schedulePeriodicCorruption(),
+      addShake: (amount) => game._addShake(amount),
+      playBossTelegraph: () => game.audio.playBossTelegraph(),
+      recordPace: (wave, time) => game._recordPaceIfBest(wave, time),
+      get wave()               { return game.wave; },
+      set wave(v)              { game.wave = v; },
+      get gameTime()           { return game.gameTime; },
+      get kills()              { return game.kills; },
+      set kills(v)             { game.kills = v; },
+      get boss()               { return game.boss; },
+      set boss(v)              { game.boss = v; },
+      get isBossWave()         { return game._isBossWave; },
+      set isBossWave(v)        { game._isBossWave = v; },
+      get bossWarning()        { return game._bossWarning; },
+      set bossWarning(v)       { game._bossWarning = v; },
+      get waveTransitionTimer()  { return game._waveTransitionTimer; },
+      set waveTransitionTimer(v) { game._waveTransitionTimer = v; },
+    };
 
     this._resize();
     window.addEventListener("resize", () => this._resize());
@@ -3939,8 +4076,13 @@ class Game {
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         this.input.resetActiveInputs();
+        this.audio.suspend();
         if (this.fsm.is(GameState.PLAYING) || this.fsm.is(GameState.WAVE_TRANSITION)) {
           this.fsm.transition(GameState.PAUSED);
+        }
+      } else {
+        if (this.fsm.isNot(GameState.MENU)) {
+          this.audio.resume();
         }
       }
     });
@@ -3957,56 +4099,11 @@ class Game {
   }
 
   _combatContext() {
-    return {
-      bullets: this.bullets, enemies: this.enemies, boss: this.boss,
-      walls: this.walls, crates: this.crates, player: this.player,
-      audio: this.audio, spatialHash: this.spatialHash,
-      bulletPool: this.bulletPool, trailMgr: this.trailMgr,
-      damageNumbers: this.damageNumbers, collisionSeenSet: this.collisionSeenSet,
-      width: this.width, height: this.height, fixedStep: this._FIXED_STEP,
-      checkWallCollision: (x, y, size) => this.checkWallCollision(x, y, size),
-      spawnParticles: (x, y, color, count) => this.spawnParticles(x, y, color, count),
-      addShake: (amount, big) => this._addShake(amount, big),
-      triggerHitStop: (frames) => this.triggerHitStop(frames),
-      triggerDamageFlash: (intensity) => this.triggerDamageFlash(intensity),
-      vibrate: (ms) => this._vibrate(ms),
-      handleEnemyDeath: (enemy, index) => this._handleEnemyDeath(enemy, index),
-      triggerCorrosivePulse: (x, y) => this._triggerCorrosivePulse(x, y),
-      isInCorruption: (x, y) => this.isInCorruption(x, y),
-      recordDeadBullet: () => { this._deadBullets++; },
-      setWalls: (arr) => { this.walls = arr; },
-      rebuildWallHash: () => this._rebuildWallHash(),
-    };
+    return this._combatCtx;
   }
 
   _waveContext() {
-    const game = this;
-    return {
-      enemies: this.enemies, width: this.width, height: this.height,
-      fsm: this.fsm,
-      rng: () => game.rng(),
-      createEnemy: (x, y, type, wf) => new Enemy(game, x, y, type, wf),
-      createBoss: () => new Boss(game),
-      spawnWalls: () => game._spawnWalls(),
-      scheduleEnvDestruction: () => game.scheduleEnvironmentalDestruction(),
-      schedulePeriodicCorruption: () => game._schedulePeriodicCorruption(),
-      addShake: (amount) => game._addShake(amount),
-      playBossTelegraph: () => game.audio.playBossTelegraph(),
-      recordPace: (wave, time) => game._recordPaceIfBest(wave, time),
-      get wave()               { return game.wave; },
-      set wave(v)               { game.wave = v; },
-      get gameTime()            { return game.gameTime; },
-      get kills()               { return game.kills; },
-      set kills(v)               { game.kills = v; },
-      get boss()               { return game.boss; },
-      set boss(v)               { game.boss = v; },
-      get isBossWave()          { return game._isBossWave; },
-      set isBossWave(v)          { game._isBossWave = v; },
-      get bossWarning()         { return game._bossWarning; },
-      set bossWarning(v)         { game._bossWarning = v; },
-      get waveTransitionTimer() { return game._waveTransitionTimer; },
-      set waveTransitionTimer(v) { game._waveTransitionTimer = v; },
-    };
+    return this._waveCtx;
   }
 
   _wireFSM() {
@@ -4043,9 +4140,23 @@ class Game {
   }
 
   _resize() {
-    this.width  = this.canvas.width  = window.innerWidth;
-    this.height = this.canvas.height = window.innerHeight;
-    const isLandscapeMobile = window.innerWidth > window.innerHeight && window.innerHeight < 500;
+    const cssW = window.innerWidth;
+    const cssH = window.innerHeight;
+    const dpr  = Math.min(window.devicePixelRatio || 1, 2);
+    this.dpr        = dpr;
+    this.cssWidth   = cssW;
+    this.cssHeight  = cssH;
+    this.worldScale = Math.min(1, cssW / 960, cssH / 540);
+    this.width      = cssW / this.worldScale;
+    this.height     = cssH / this.worldScale;
+    this.canvas.width  = Math.round(cssW * dpr);
+    this.canvas.height = Math.round(cssH * dpr);
+
+    const rootStyle = getComputedStyle(document.documentElement);
+    this.safeTop  = parseFloat(rootStyle.getPropertyValue("--sat")) || 0;
+    this.safeLeft = parseFloat(rootStyle.getPropertyValue("--sal")) || 0;
+
+    const isLandscapeMobile = cssW > cssH && cssH < 500;
     this.uiScale = isLandscapeMobile
       ? Utils.clamp(Math.min(this.width / 800, this.height / 400), 0.55, 1.2)
       : Utils.clamp(Math.min(this.width / 800, this.height / 600), 0.7, 2.0);
@@ -4230,8 +4341,6 @@ class Game {
     if (DEBUG) console.assert(dt === this._FIXED_STEP, "_update called with non-fixed dt:", dt);
     this.gameTime += dt;
 
-    this.collisionSeenSet.clear();
-
     this.spatialHash.clear();
     for (const e of this.enemies) this.spatialHash.insert(e);
 
@@ -4373,6 +4482,7 @@ class Game {
 
   _draw(alpha) {
     const ctx = this.ctx;
+    ctx.setTransform(this.dpr * this.worldScale, 0, 0, this.dpr * this.worldScale, 0, 0);
 
     ctx.fillStyle = "#14040D";
     ctx.fillRect(0, 0, this.width, this.height);
@@ -4408,23 +4518,16 @@ class Game {
 
     // ── Crates & Pillars (indestructible environment) ─────────────────────
     if (this.crates) {
-      let shadowActive = false;
       for (const c of this.crates) {
         if (c.isPillar) {
           ctx.fillStyle   = "#14040D";
           ctx.fillRect(c.x, c.y, c.w, c.h);
-          ctx.strokeStyle = "rgba(148,0,211,0.55)";
+          ctx.strokeStyle = "rgba(148,0,211,0.65)";
           ctx.lineWidth   = 2;
-          if (!shadowActive) {
-            ctx.shadowColor = "#9400D3";
-            ctx.shadowBlur  = 8;
-            shadowActive = true;
-          }
           ctx.strokeRect(c.x + 1, c.y + 1, c.w - 2, c.h - 2);
           ctx.fillStyle = "rgba(148,0,211,0.08)";
           ctx.fillRect(c.x + c.w * 0.35, c.y, c.w * 0.3, c.h);
         } else {
-          if (shadowActive) { ctx.shadowBlur = 0; shadowActive = false; }
           ctx.fillStyle = "#2A0A1C";
           ctx.fillRect(c.x, c.y, c.w, c.h);
           ctx.strokeStyle = "rgba(155,19,19,0.5)";
@@ -4442,10 +4545,8 @@ class Game {
             ctx.beginPath(); ctx.arc(rx, ry, rv * 0.7, 0, Math.PI * 2); ctx.fill();
           }
         }
-        if (shadowActive) { ctx.shadowBlur = 0; shadowActive = false; }
         this._drawEnvCrackWarning(ctx, c, c.y - 9);
       }
-      ctx.shadowBlur = 0;
     }
 
     if (this.corruptionZones.length > 0) this._drawCorruptionZones(ctx);
@@ -4486,7 +4587,7 @@ class Game {
     ctx.globalAlpha = 1;
 
     // ── Bullet trails ─────────────────────────────────────────────────────
-    this.trailMgr.draw(ctx, this._lowPowerMode);
+    this.trailMgr.draw(ctx);
 
     // ── Bullets: glow layer ───────────────────────────────────────────────
     for (const b of this.bullets) {
@@ -4514,75 +4615,32 @@ class Game {
 
     if (this._bossDeathBursts.length > 0) this._drawBossDeathBursts(ctx);
 
-    // ── Enemy HP bars (interpolated positions) ────────────────────────────
+    // ── Enemy HP bars (single batched pass, damaged enemies only) ──────────
+    const barW = 44 * this.uiScale;
+    const barH = 5  * this.uiScale;
     ctx.fillStyle = CONFIG.WALL_HP_COLOR;
     for (const e of this.enemies) {
+      if (e.hp >= e.maxHp || e.maxHp <= 0) continue;
       const rx  = Utils.lerp(e.prevX, e.x, alpha);
       const ry  = Utils.lerp(e.prevY, e.y, alpha);
-      const barW = 44 * this.uiScale;
-      const barH = 5  * this.uiScale;
       ctx.fillRect(rx - barW / 2, ry - e.size - barH - 6, barW, barH);
     }
     ctx.fillStyle = this.getColor("WALL_HP_GOOD_COLOR");
     for (const e of this.enemies) {
+      if (e.hp >= e.maxHp || e.maxHp <= 0) continue;
       const rx   = Utils.lerp(e.prevX, e.x, alpha);
       const ry   = Utils.lerp(e.prevY, e.y, alpha);
-      const barW = 44 * this.uiScale;
-      const barH = 5  * this.uiScale;
       ctx.fillRect(rx - barW / 2, ry - e.size - barH - 6, barW * Utils.clamp(e.hp / e.maxHp, 0, 1), barH);
     }
 
     // ── Ghost replay (Daily Challenge) ──────────────────────────────────────
     if (this.dailyMode && this.ghostPlayback && this.ghostPlayback.alive) this._drawGhost(ctx);
 
-    // ── Player ─────────────────────────────────────────────────────────
+    // ── Player & World-Space Aim Reticle ────────────────────────────────────
     this.player.draw(ctx, this.input, alpha);
     this._drawAimReticle(ctx, alpha);
 
-    ctx.restore();
-
-    this._drawTouchControls(ctx);
-    this.ui.drawHUD(ctx);
-
-    // ── Damage vignette flash ──────────────────────────────────────────────
-    if (this.damageFlash > 0) {
-      const a    = Utils.clamp(this.damageFlash, 0, 0.72);
-      const grad = ctx.createRadialGradient(
-        this.width / 2, this.height / 2, this.height * 0.25,
-        this.width / 2, this.height / 2, this.height * 0.85
-      );
-      grad.addColorStop(0,   "rgba(205,28,24,0)");
-      grad.addColorStop(0.6, `rgba(205,28,24,${(a * 0.55).toFixed(3)})`);
-      grad.addColorStop(1,   `rgba(205,28,24,${a.toFixed(3)})`);
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, this.width, this.height);
-      this.damageFlash = Math.max(0, this.damageFlash - 1.8 / 60);
-    }
-
-    if (this.fsm.is(GameState.WAVE_TRANSITION)) {
-      const countdown = Math.ceil(this._waveTransitionTimer);
-      ctx.save();
-      ctx.textAlign    = "center";
-      ctx.textBaseline = "middle";
-      ctx.font         = `900 52px ${CONFIG.HUD_FONT_DISPLAY}`;
-      ctx.fillStyle    = "#9400D3";
-      ctx.shadowColor  = "#9400D3";
-      ctx.shadowBlur   = 20;
-      ctx.fillText(`WAVE ${this.wave + 1} INCOMING`, this.width / 2, this.height / 2 - 40);
-      ctx.font         = `700 28px ${CONFIG.HUD_FONT}`;
-      ctx.fillStyle    = "rgba(211,211,255,0.7)";
-      ctx.shadowBlur   = 0;
-      ctx.fillText(String(countdown), this.width / 2, this.height / 2 + 20);
-      if (this._bossWarning) {
-        ctx.font        = `700 22px ${CONFIG.HUD_FONT}`;
-        ctx.fillStyle   = "#ED80E9";
-        ctx.shadowColor = "#ED80E9";
-        ctx.shadowBlur  = 12;
-        ctx.fillText("⚠ BOSS INCOMING", this.width / 2, this.height / 2 + 60);
-      }
-      ctx.restore();
-    }
-
+    // ── World-Space Damage Numbers ──────────────────────────────────────────
     if (this.damageNumbers && this.damageNumbers.length > 0) {
       ctx.save();
       ctx.textAlign    = "center";
@@ -4607,6 +4665,49 @@ class Game {
       ctx.restore();
     }
 
+    ctx.restore();
+
+    // ── Screen-Space Pass (1:1 CSS px at DPR for razor-sharp HUD & sticks) ──
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    // ── Damage vignette flash (layered edge bands, zero per-frame gradient) ─
+    if (this.damageFlash > 0) {
+      const a = Utils.clamp(this.damageFlash, 0, 0.72);
+      const sw = this.cssWidth;
+      const sh = this.cssHeight;
+      const edge = Math.min(sw, sh) * 0.16;
+      ctx.fillStyle = `rgba(205,28,24,${(a * 0.28).toFixed(3)})`;
+      ctx.fillRect(0, 0, sw, sh);
+      ctx.strokeStyle = `rgba(205,28,24,${(a * 0.65).toFixed(3)})`;
+      ctx.lineWidth = edge;
+      ctx.strokeRect(edge * 0.5, edge * 0.5, sw - edge, sh - edge);
+      this.damageFlash = Math.max(0, this.damageFlash - 1.8 / 60);
+    }
+
+    this._drawTouchControls(ctx);
+    this.ui.drawHUD(ctx);
+
+    if (this.fsm.is(GameState.WAVE_TRANSITION)) {
+      const countdown = Math.ceil(this._waveTransitionTimer);
+      const cx = this.cssWidth / 2;
+      const cy = this.cssHeight / 2;
+      ctx.save();
+      ctx.textAlign    = "center";
+      ctx.textBaseline = "middle";
+      ctx.font         = `900 ${Math.round(42 * this.uiScale)}px ${CONFIG.HUD_FONT_DISPLAY}`;
+      ctx.fillStyle    = "#9400D3";
+      ctx.fillText(`WAVE ${this.wave + 1} INCOMING`, cx, cy - 36);
+      ctx.font         = `700 ${Math.round(24 * this.uiScale)}px ${CONFIG.HUD_FONT}`;
+      ctx.fillStyle    = "rgba(211,211,255,0.75)";
+      ctx.fillText(String(countdown), cx, cy + 18);
+      if (this._bossWarning) {
+        ctx.font      = `700 ${Math.round(20 * this.uiScale)}px ${CONFIG.HUD_FONT}`;
+        ctx.fillStyle = "#ED80E9";
+        ctx.fillText("⚠ BOSS INCOMING", cx, cy + 54);
+      }
+      ctx.restore();
+    }
+
     if (DEBUG && this._debugHudOn) this._drawDebugHud(ctx);
   }
 
@@ -4621,32 +4722,22 @@ class Game {
       ctx.save();
       ctx.globalCompositeOperation = "lighter";
 
-      const gOuter = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, r);
-      gOuter.addColorStop(0,   `rgba(255,255,255,${0.10 * alpha})`);
-      gOuter.addColorStop(0.6, this._hexA(b.color, 0.18 * alpha));
-      gOuter.addColorStop(1,   "rgba(0,0,0,0)");
-      ctx.fillStyle = gOuter;
+      ctx.fillStyle = this._hexA(b.color, 0.14 * alpha);
       ctx.beginPath();
       ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
       ctx.fill();
 
-      const ringR = r * 0.78;
-      const gRing = ctx.createRadialGradient(b.x, b.y, ringR * 0.7, b.x, b.y, ringR);
-      gRing.addColorStop(0, "rgba(0,0,0,0)");
-      gRing.addColorStop(1, this._hexA(b.color, 0.35 * alpha));
-      ctx.fillStyle = gRing;
+      ctx.strokeStyle = this._hexA(b.color, 0.38 * alpha);
+      ctx.lineWidth   = 6 * this.uiScale;
       ctx.beginPath();
-      ctx.arc(b.x, b.y, ringR, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(b.x, b.y, r * 0.78, 0, Math.PI * 2);
+      ctx.stroke();
 
       if (t < 0.35) {
-        const coreAlpha = (1 - t / 0.35) * 0.8;
-        const gCore = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, 40 * this.uiScale);
-        gCore.addColorStop(0, `rgba(255,255,255,${coreAlpha})`);
-        gCore.addColorStop(1, "rgba(255,255,255,0)");
-        ctx.fillStyle = gCore;
+        const coreAlpha = (1 - t / 0.35) * 0.65;
+        ctx.fillStyle = `rgba(255,255,255,${coreAlpha.toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(b.x, b.y, 40 * this.uiScale, 0, Math.PI * 2);
+        ctx.arc(b.x, b.y, 32 * this.uiScale * (1 - t), 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -5073,13 +5164,14 @@ class Game {
       ctx.save();
       ctx.globalAlpha = alpha;
 
-      const grad = ctx.createRadialGradient(z.x, z.y, 0, z.x, z.y, z.radius);
-      grad.addColorStop(0,   "rgba(148,0,211,0.45)");
-      grad.addColorStop(0.65,"rgba(74,0,105,0.3)");
-      grad.addColorStop(1,   "rgba(20,4,13,0)");
-      ctx.fillStyle = grad;
+      ctx.fillStyle = "rgba(74,0,105,0.28)";
       ctx.beginPath();
       ctx.arc(z.x, z.y, z.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "rgba(148,0,211,0.34)";
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, z.radius * 0.55, 0, Math.PI * 2);
       ctx.fill();
 
       if (this.accessibility.shapeOnlyID) {
@@ -5240,15 +5332,15 @@ class Game {
     if (!input || !input.isMobile) return;
     if (this.fsm.isNot(GameState.PLAYING) && this.fsm.isNot(GameState.WAVE_TRANSITION)) return;
 
-    const sx = this.width / (window.innerWidth || this.width);
-    const sy = this.height / (window.innerHeight || this.height);
+    const sw = this.cssWidth || this.width;
+    const sh = this.cssHeight || this.height;
 
     // Subtle Wave-1 left-side move hint while idle
     if (this.wave === 1 && this.gameTime < CONFIG.ONBOARDING_HINT_DURATION && !input.joystickActive) {
       const fade = Utils.clamp((CONFIG.ONBOARDING_HINT_DURATION - this.gameTime) / 1.5, 0, 1);
-      const hx = this.width * 0.16;
-      const hy = this.height * 0.72;
-      const hr = input._stickMaxRadius() * sx;
+      const hx = sw * 0.16;
+      const hy = sh * 0.72;
+      const hr = input._stickMaxRadius();
       ctx.save();
       ctx.strokeStyle = `rgba(205, 28, 24, ${(0.22 * fade).toFixed(3)})`;
       ctx.lineWidth = 2;
@@ -5260,11 +5352,11 @@ class Game {
     }
 
     if (input.joystickActive) {
-      const ox = input.moveOriginX * sx;
-      const oy = input.moveOriginY * sy;
-      const cx = input.moveCurX * sx;
-      const cy = input.moveCurY * sy;
-      const r  = input.moveMaxRadius * sx;
+      const ox = input.moveOriginX;
+      const oy = input.moveOriginY;
+      const cx = input.moveCurX;
+      const cy = input.moveCurY;
+      const r  = input.moveMaxRadius;
 
       ctx.fillStyle = "rgba(205, 28, 24, 0.08)";
       ctx.strokeStyle = "rgba(205, 28, 24, 0.45)";
@@ -5281,11 +5373,11 @@ class Game {
     }
 
     if (input.aimTouchActive) {
-      const ox = input.aimOriginX * sx;
-      const oy = input.aimOriginY * sy;
-      const cx = input.aimCurX * sx;
-      const cy = input.aimCurY * sy;
-      const r  = input.aimMaxRadius * sx;
+      const ox = input.aimOriginX;
+      const oy = input.aimOriginY;
+      const cx = input.aimCurX;
+      const cy = input.aimCurY;
+      const r  = input.aimMaxRadius;
 
       ctx.fillStyle = "rgba(148, 0, 211, 0.08)";
       ctx.strokeStyle = "rgba(148, 0, 211, 0.5)";
