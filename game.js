@@ -341,6 +341,15 @@ const Utils = {
     return true;
   },
 
+  hasLineOfSightIndestructible(game, x0, y0, x1, y1) {
+    if (game.crates) {
+      for (const c of game.crates) {
+        if (Utils.lineIntersectsRect(x0, y0, x1, y1, c.x, c.y, c.w, c.h)) return false;
+      }
+    }
+    return true;
+  },
+
   hashStringToSeed(str) {
     let h = 0x811c9dc5;
     for (let i = 0; i < str.length; i++) {
@@ -424,12 +433,11 @@ class SpatialHash {
     }
   }
 
-  query(x, y, r) {
+  query(x, y, r, out = this._scratch) {
     const minX = Math.floor((x - r) / this._cell);
     const minY = Math.floor((y - r) / this._cell);
     const maxX = Math.floor((x + r) / this._cell);
     const maxY = Math.floor((y + r) / this._cell);
-    const out  = this._scratch;
     out.length = 0;
     this._stamp++;
     const stamp = this._stamp;
@@ -604,27 +612,31 @@ const BackgroundLayer = {
     this._gridPattern = null;
   },
 
-  _buildVignette(width, height, color) {
+  _buildVignette(color) {
+    const size = 256;
     const oc = document.createElement("canvas");
-    oc.width = width; oc.height = height;
+    oc.width = size; oc.height = size;
     const octx = oc.getContext("2d");
     const grad = octx.createRadialGradient(
-      width / 2, height / 2, Math.min(width, height) * 0.22,
-      width / 2, height / 2, Math.max(width, height) * 0.72,
+      size / 2, size / 2, size * 0.22,
+      size / 2, size / 2, size * 0.72,
     );
     grad.addColorStop(0, "rgba(0,0,0,0)");
     grad.addColorStop(1, color);
     octx.fillStyle = grad;
-    octx.fillRect(0, 0, width, height);
-    this._vignette = { key: `${width}x${height}:${color}`, canvas: oc };
+    octx.fillRect(0, 0, size, size);
+    this._vignette = { key: color, canvas: oc };
   },
 
-  draw(ctx, width, height, dt, waveLevel, bossActive) {
+  update(dt) {
+    this._scrollX = (this._scrollX + dt * 6) % 64;
+    this._scrollY = (this._scrollY + dt * 3) % 64;
+  },
+
+  draw(ctx, width, height, waveLevel, bossActive) {
     if (!this._gridTile) this._buildGridTile();
     if (!this._gridPattern) this._gridPattern = ctx.createPattern(this._gridTile, "repeat");
 
-    this._scrollX = (this._scrollX + dt * 6) % 64;
-    this._scrollY = (this._scrollY + dt * 3) % 64;
     ctx.save();
     ctx.translate(-this._scrollX, -this._scrollY);
     ctx.fillStyle = this._gridPattern;
@@ -634,9 +646,8 @@ const BackgroundLayer = {
     const color = bossActive
       ? "rgba(148,0,211,0.25)"
       : `rgba(42,10,28,${(0.35 + waveLevel * 0.25).toFixed(3)})`;
-    const key = `${width}x${height}:${color}`;
-    if (!this._vignette || this._vignette.key !== key) this._buildVignette(width, height, color);
-    ctx.drawImage(this._vignette.canvas, 0, 0);
+    if (!this._vignette || this._vignette.key !== color) this._buildVignette(color);
+    ctx.drawImage(this._vignette.canvas, 0, 0, width, height);
   },
 };
 
@@ -644,18 +655,35 @@ const BackgroundLayer = {
 // ── TrailManager ────────────────────────────────────────────────
 class TrailManager {
   constructor(maxLength = 10) {
-    this._maxLen = maxLength;
-    this._trails = new Map();
+    this._maxLen     = maxLength;
+    this._trails     = new Map();
+    this._recordPool = [];
   }
 
   register(entity, color) {
-    const pts = new Array(this._maxLen);
-    for (let i = 0; i < this._maxLen; i++) pts[i] = { x: 0, y: 0 };
-    this._trails.set(entity, { pts, color, writeIdx: 0, count: 0 });
+    let rec = this._recordPool.pop();
+    if (!rec) {
+      const pts = new Array(this._maxLen);
+      for (let i = 0; i < this._maxLen; i++) pts[i] = { x: 0, y: 0 };
+      rec = { pts, color, writeIdx: 0, count: 0 };
+    } else {
+      rec.color    = color;
+      rec.writeIdx = 0;
+      rec.count    = 0;
+    }
+    this._trails.set(entity, rec);
   }
 
   unregister(entity) {
+    const rec = this._trails.get(entity);
+    if (!rec) return;
     this._trails.delete(entity);
+    rec.count    = 0;
+    rec.writeIdx = 0;
+    rec.color    = "";
+    if (this._recordPool.length < CONFIG.POOL_BULLETS * 2) {
+      this._recordPool.push(rec);
+    }
   }
 
   push(entity) {
@@ -714,7 +742,17 @@ class TrailManager {
     ctx.globalAlpha = 1;
   }
 
-  clear() { this._trails.clear(); }
+  clear() {
+    for (const [, rec] of this._trails) {
+      rec.count    = 0;
+      rec.writeIdx = 0;
+      rec.color    = "";
+      if (this._recordPool.length < CONFIG.POOL_BULLETS * 2) {
+        this._recordPool.push(rec);
+      }
+    }
+    this._trails.clear();
+  }
 }
 
 
@@ -1245,14 +1283,6 @@ class Bullet {
     this.x += this.dx * dt;
     this.y += this.dy * dt;
   }
-
-  draw(ctx, alpha) {
-    if (!this.active) return;
-    const rx = Utils.lerp(this.prevX, this.x, alpha);
-    const ry = Utils.lerp(this.prevY, this.y, alpha);
-    const glow = GlowCache.get(this.color, this.size, this.size * 3);
-    ctx.drawImage(glow.canvas, rx - glow.half, ry - glow.half);
-  }
 }
 
 
@@ -1377,56 +1407,8 @@ class Player {
     };
   }
 
-  _segmentIntersectsRect(x1, y1, x2, y2, rx, ry, rw, rh) {
-    let t0 = 0, t1 = 1;
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const p0 = -dx, q0 = x1 - rx;
-    const p1 =  dx, q1 = rx + rw - x1;
-    const p2 = -dy, q2 = y1 - ry;
-    const p3 =  dy, q3 = ry + rh - y1;
-
-    if (p0 === 0) { if (q0 < 0) return false; }
-    else {
-      const r = q0 / p0;
-      if (p0 < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
-      else        { if (r < t0) return false; if (r < t1) t1 = r; }
-    }
-    if (p1 === 0) { if (q1 < 0) return false; }
-    else {
-      const r = q1 / p1;
-      if (p1 < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
-      else        { if (r < t0) return false; if (r < t1) t1 = r; }
-    }
-    if (p2 === 0) { if (q2 < 0) return false; }
-    else {
-      const r = q2 / p2;
-      if (p2 < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
-      else        { if (r < t0) return false; if (r < t1) t1 = r; }
-    }
-    if (p3 === 0) { if (q3 < 0) return false; }
-    else {
-      const r = q3 / p3;
-      if (p3 < 0) { if (r > t1) return false; if (r > t0) t0 = r; }
-      else        { if (r < t0) return false; if (r < t1) t1 = r; }
-    }
-    return t0 <= t1;
-  }
-
   _hasLineOfSight(x2, y2) {
-    const walls = this.game.walls;
-    for (let i = 0; i < walls.length; i++) {
-      const w = walls[i];
-      if (this._segmentIntersectsRect(this.x, this.y, x2, y2, w.x, w.y, w.w, w.h)) return false;
-    }
-    const crates = this.game.crates;
-    if (crates) {
-      for (let i = 0; i < crates.length; i++) {
-        const c = crates[i];
-        if (this._segmentIntersectsRect(this.x, this.y, x2, y2, c.x, c.y, c.w, c.h)) return false;
-      }
-    }
-    return true;
+    return Utils.hasLineOfSight(this.game, this.x, this.y, x2, y2);
   }
 
   _findAutoAimTarget() {
@@ -1576,10 +1558,13 @@ class Player {
 
     const boss = this.game.boss;
     const hasTargets = this.game.enemies.length > 0 || (boss && boss.alive);
+    const targetClear = !this._lockedTarget ||
+      Utils.hasLineOfSightIndestructible(this.game, this.x, this.y, this._lockedTarget.x, this._lockedTarget.y);
     const autoFiring = input.isMobile &&
       input.mobileControlMode === "auto" &&
       !input.aimVectorActive &&
       hasTargets &&
+      targetClear &&
       this.game.fsm.is(GameState.PLAYING);
     input.setAutoFire(autoFiring);
 
@@ -1609,22 +1594,23 @@ class Player {
     this.weaponShots[this.weapon] = (this.weaponShots[this.weapon] || 0) + 1;
 
     // ── Weapon dispatch ────────────────────────────────────────────────────
+    const rng = this.game.rng;
     if (this.weapon === "spread") {
       const T = WEAPON_TUNING.spread;
       audio.playSpread();
       for (let i = 0; i < T.pellets; i++) {
         const spreadOff = (i / (T.pellets - 1) - 0.5) * T.spreadHalfAngle * 2;
         const ang    = angle + spreadOff;
-        const isCrit = Math.random() < this.critChance;
+        const isCrit = rng() < this.critChance;
         const isRage = this.buffs.rage > 0;
         const dmg    = ((isRage || isCrit) ? this.damage * T.critRageDamageMult : this.damage) * T.damageMult;
         const color  = isCrit ? "#ED80E9" : isRage ? "#D3D3FF" : "#FFA896";
-        const velMul = T.velocitySpreadMin + Math.random() * T.velocitySpreadRange;
+        const velMul = T.velocitySpreadMin + rng() * T.velocitySpreadRange;
         const b      = this.game.bulletPool.get();
         b.init(this.x, this.y,
           Math.cos(ang) * this.bulletSpd * velMul,
           Math.sin(ang) * this.bulletSpd * velMul,
-          (isCrit ? T.bulletSizeCrit : T.bulletSizeNormal) * this.game.uiScale, color, dmg, false, false, T.maxPierce, "spread", isCrit);
+          (isCrit ? T.bulletSizeCrit : T.bulletSizeNormal), color, dmg, false, false, T.maxPierce, "spread", isCrit);
         this.game.bullets.push(b);
         this.game.trailMgr.register(b, b.color);
       }
@@ -1635,7 +1621,7 @@ class Player {
       const T = WEAPON_TUNING.laser;
       audio.playLaser();
       const synergy = this.getSynergies();
-      const isCrit = Math.random() < this.critChance;
+      const isCrit = rng() < this.critChance;
       const isRage = this.buffs.rage > 0;
       let   dmg    = (isRage || isCrit) ? this.damage * T.critMultiplier : this.damage * T.baseMultiplier;
       if (synergy.overchargedBeam) {
@@ -1647,7 +1633,7 @@ class Player {
       b.init(this.x, this.y,
         Math.cos(angle) * this.bulletSpd * T.velocityMultiplier,
         Math.sin(angle) * this.bulletSpd * T.velocityMultiplier,
-        (isCrit ? T.bulletSizeCrit : T.bulletSizeNormal) * this.game.uiScale, color, dmg, false, true, maxPierce, "laser", isCrit);
+        (isCrit ? T.bulletSizeCrit : T.bulletSizeNormal), color, dmg, false, true, maxPierce, "laser", isCrit);
       this.game.bullets.push(b);
       this.game.trailMgr.register(b, b.color);
       return;
@@ -1661,11 +1647,11 @@ class Player {
       : [angle];
 
     for (const ang of baseAngles) {
-      const isCrit = Math.random() < this.critChance;
+      const isCrit = rng() < this.critChance;
       const isRage = this.buffs.rage > 0;
       const dmg    = (isRage || isCrit) ? this.damage * T.critRageDamageMult : this.damage;
       const color  = isCrit ? "#ED80E9" : isRage ? "#D3D3FF" : "#FFA896";
-      const size   = (isCrit ? T.bulletSizeCrit : T.bulletSizeNormal) * this.game.uiScale;
+      const size   = isCrit ? T.bulletSizeCrit : T.bulletSizeNormal;
 
       const b = this.game.bulletPool.get();
       b.init(this.x, this.y, Math.cos(ang) * this.bulletSpd, Math.sin(ang) * this.bulletSpd, size, color, dmg, false, false, T.maxPierce, "default", isCrit);
@@ -1800,14 +1786,14 @@ class Enemy {
 
     const def = ENEMY_TYPES[type] || ENEMY_TYPES.normal;
     this.color      = game.getEnemyColor(type);
-    this.size       = def.baseSize * game.uiScale;
+    this.size       = def.baseSize;
     this.speed      = def.speed;
     this.hp         = baseHp * def.hpMul;
     this.shootDelay = def.shootDelay;
 
     if (def.preferredDistMul !== undefined) {
-      this._preferredDist = def.preferredDistMul * game.uiScale;
-      this.orbitDirection = Math.random() < 0.5 ? 1 : -1;
+      this._preferredDist = def.preferredDistMul;
+      this.orbitDirection = game.rng() < 0.5 ? 1 : -1;
     }
     if (def.meleeCooldown !== undefined) {
       this.meleeCooldown   = def.meleeCooldown;
@@ -1907,7 +1893,7 @@ class Enemy {
         this.game.spawnParticles(this.x, this.y, this.color, 35);
         this.hp = 0;
         this.game.triggerHitStop(2);
-        const blastRadSq = (105 * this.game.uiScale) ** 2;
+        const blastRadSq = 105 * 105;
         const dSq        = Utils.distSq(this.x, this.y, player.x, player.y);
         if (dSq < blastRadSq && player.alive && player.buffs.shield <= 0) {
           const falloff = 1 - (Math.sqrt(dSq) / Math.sqrt(blastRadSq));
@@ -1935,7 +1921,7 @@ class Enemy {
         b.init(this.x, this.y,
           Math.cos(ang) * bSpd,
           Math.sin(ang) * bSpd,
-          5 * this.game.uiScale, this.color, this.damage, true);
+          5, this.color, this.damage, true);
         this.game.bullets.push(b);
         this.game.trailMgr.register(b, b.color);
       }
@@ -2002,7 +1988,7 @@ class Boss {
     this.prevX  = this.x;
     this.prevY  = this.y;
     this.alive  = true;
-    this.size   = 52 * game.uiScale;
+    this.size   = 52;
     this.color  = "#9400D3";
     this.speed  = 80;
 
@@ -2073,7 +2059,7 @@ class Boss {
             const b   = this.game.bulletPool.get();
             b.init(this.x, this.y,
               Math.cos(ang) * spd, Math.sin(ang) * spd,
-              6 * this.game.uiScale, "#9400D3", this.damage, true);
+              6, "#9400D3", this.damage, true);
             this.game.bullets.push(b);
             this.game.trailMgr.register(b, b.color);
           }
@@ -2099,7 +2085,7 @@ class Boss {
             const b   = this.game.bulletPool.get();
             b.init(this.x, this.y,
               Math.cos(ang) * bSpd, Math.sin(ang) * bSpd,
-              6 * this.game.uiScale, "#FFA896", this.damage * 0.7, true);
+              6, "#FFA896", this.damage * 0.7, true);
             this.game.bullets.push(b);
             this.game.trailMgr.register(b, b.color);
           }
@@ -2231,7 +2217,7 @@ class Boss {
     ctx.restore();
 
     const barW = s * 3.5;
-    const barH = 10 * this.game.uiScale;
+    const barH = 10;
     const barX = rx - barW / 2;
     const barY = ry - s - barH - 14;
     const hpR  = Utils.clamp(this.hp / this.maxHp, 0, 1);
@@ -2241,7 +2227,7 @@ class Boss {
     ctx.fillRect(barX, barY, barW * hpR, barH);
 
     ctx.save();
-    ctx.font      = `900 ${Math.max(14, 18 * this.game.uiScale)}px ${CONFIG.HUD_FONT_DISPLAY}`;
+    ctx.font      = `900 18px ${CONFIG.HUD_FONT_DISPLAY}`;
     ctx.fillStyle = "#9400D3";
     ctx.textAlign = "center";
     ctx.fillText("BOSS", rx, barY - 6);
@@ -2380,8 +2366,11 @@ class InputManager {
       const pull = dist - tetherLimit;
       const nx = dx / dist;
       const ny = dy / dist;
-      this.moveOriginX = Utils.clamp(this.moveOriginX + nx * pull, maxRadius + 8, window.innerWidth * 0.5 - 8);
-      this.moveOriginY = Utils.clamp(this.moveOriginY + ny * pull, maxRadius + 8, window.innerHeight - maxRadius - 8);
+      const sLeft   = this._game?.safeLeft || 0;
+      const sTop    = this._game?.safeTop || 0;
+      const sBottom = this._game?.safeBottom || 0;
+      this.moveOriginX = Utils.clamp(this.moveOriginX + nx * pull, maxRadius + 8 + sLeft, window.innerWidth * 0.5 - 8);
+      this.moveOriginY = Utils.clamp(this.moveOriginY + ny * pull, maxRadius + 8 + sTop, window.innerHeight - maxRadius - 8 - sBottom);
       dx = clientX - this.moveOriginX;
       dy = clientY - this.moveOriginY;
       dist = Math.hypot(dx, dy);
@@ -2481,21 +2470,25 @@ class InputManager {
       if (!this._game || (this._game.fsm.isNot(GameState.PLAYING) && this._game.fsm.isNot(GameState.WAVE_TRANSITION))) return;
       e.preventDefault();
 
-      const maxR = this._stickMaxRadius();
-      const halfW = window.innerWidth * 0.5;
+      const maxR    = this._stickMaxRadius();
+      const halfW   = window.innerWidth * 0.5;
+      const sLeft   = this._game?.safeLeft || 0;
+      const sRight  = this._game?.safeRight || 0;
+      const sTop    = this._game?.safeTop || 0;
+      const sBottom = this._game?.safeBottom || 0;
 
       if (e.clientX < halfW && this._movePointerId === null) {
         this._movePointerId = e.pointerId;
         this.moveMaxRadius  = maxR;
-        this.moveOriginX    = Utils.clamp(e.clientX, maxR + 8, halfW - 8);
-        this.moveOriginY    = Utils.clamp(e.clientY, maxR + 8, window.innerHeight - maxR - 8);
+        this.moveOriginX    = Utils.clamp(e.clientX, maxR + 8 + sLeft, halfW - 8);
+        this.moveOriginY    = Utils.clamp(e.clientY, maxR + 8 + sTop, window.innerHeight - maxR - 8 - sBottom);
         this.joystickActive = true;
         this._updateMoveStick(e.clientX, e.clientY);
       } else if (e.clientX >= halfW && this._aimPointerId === null) {
         this._aimPointerId   = e.pointerId;
         this.aimMaxRadius    = maxR;
-        this.aimOriginX      = Utils.clamp(e.clientX, halfW + 8, window.innerWidth - maxR - 8);
-        this.aimOriginY      = Utils.clamp(e.clientY, maxR + 8, window.innerHeight - maxR - 8);
+        this.aimOriginX      = Utils.clamp(e.clientX, halfW + 8, window.innerWidth - maxR - 8 - sRight);
+        this.aimOriginY      = Utils.clamp(e.clientY, maxR + 8 + sTop, window.innerHeight - maxR - 8 - sBottom);
         this.aimTouchActive  = true;
         this._updateAimStick(e.clientX, e.clientY);
       }
@@ -2532,19 +2525,6 @@ class InputManager {
 
     window.addEventListener("pointerup", releasePointer);
     window.addEventListener("pointercancel", releasePointer);
-
-    window.addEventListener("touchcancel", () => {
-      this._movePointerId  = null;
-      this.joystickActive  = false;
-      this.joystickX       = 0;
-      this.joystickY       = 0;
-      this._aimPointerId   = null;
-      this.aimTouchActive  = false;
-      this.aimVectorActive = false;
-      this.aimDeflection   = 0;
-      this._shootSources.aimTouch = false;
-      this._updateShootState();
-    });
 
     const bindMobileHUDButton = (el, onActivate) => {
       if (!el) return;
@@ -2983,13 +2963,7 @@ class UIManager {
   }
 
   _shouldShowMobileUI() {
-    if (this.game.input.isMobile) return true;
-    const isLandscapeTouch = (
-      navigator.maxTouchPoints > 0 &&
-      screen.orientation &&
-      screen.orientation.type.startsWith("landscape")
-    );
-    return isLandscapeTouch;
+    return this.game.input.isMobile;
   }
 
   hasPendingAscension() { return !!this._pendingAscension; }
@@ -3030,9 +3004,10 @@ class UIManager {
 
     const player    = this.game.player;
     const available = BUILD_MODS.filter(m => player.stats.level >= m.minLevel && !player.mods[m.id]);
-    if (available.length === 0 || Math.random() >= 0.4) return;
+    const rng = this.game.rng;
+    if (available.length === 0 || rng() >= 0.4) return;
 
-    const pick = available[Math.floor(Math.random() * available.length)];
+    const pick = available[Math.floor(rng() * available.length)];
     const btn = document.createElement("button");
     btn.className = "btn btn--upgrade btn--buildmod";
     btn.setAttribute("role", "listitem");
@@ -3090,7 +3065,12 @@ class UIManager {
     const tier   = ASCENSION_LEVELS.indexOf(player.stats.level);
 
     if (tier === 0) {
-      const bases = Object.values(ASCENSION_TREE).sort(() => Math.random() - 0.5);
+      const rng = this.game.rng;
+      const bases = Object.values(ASCENSION_TREE).slice();
+      for (let i = bases.length - 1; i > 0; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        const tmp = bases[i]; bases[i] = bases[j]; bases[j] = tmp;
+      }
       return bases.slice(0, 2).map(base => ({ id: base.id, label: base.label, desc: base.desc }));
     }
 
@@ -3167,7 +3147,7 @@ class UIManager {
     const summaryEl = document.createElement("div");
     summaryEl.className = "run-summary";
     summaryEl.innerHTML = `
-      <div class="run-summary__row"><span class="run-summary__label">KILLS</span><span class="run-summary__value">${g.kills}</span></div>
+      <div class="run-summary__row"><span class="run-summary__label">KILLS</span><span class="run-summary__value">${g.totalKills}</span></div>
       <div class="run-summary__row"><span class="run-summary__label">WAVE</span><span class="run-summary__value">${g.wave}</span></div>
       <div class="run-summary__row"><span class="run-summary__label">TIME</span><span class="run-summary__value">${timeStr}</span></div>
       <div class="run-summary__row"><span class="run-summary__label">LEVEL</span><span class="run-summary__value">${p.stats.level}</span></div>
@@ -3182,7 +3162,7 @@ class UIManager {
     if (g.dailyMode) {
       this._updateDailyResult({
         date: g.dailySeedDate || Utils.todayUTCString(),
-        wave: g.wave, time: g.gameTime, kills: g.kills, weaponLabel,
+        wave: g.wave, time: g.gameTime, kills: g.totalKills, weaponLabel,
       });
       copyBtn?.classList.remove("hidden");
     } else {
@@ -3349,16 +3329,42 @@ class UIManager {
         // Compact horizontal strip (<= 46px tall) for mobile landscape
         const topY = Math.max(8, (g.safeTop || 0) + 6);
         const leftX = Math.max(10, (g.safeLeft || 0) + 10);
+        const maxRightX = screenW - (g.safeRight || 0) - 132;
         const fontSize = Math.max(11, Math.round(12 * s));
         ctx.font = `700 ${fontSize}px ${CONFIG.HUD_FONT}`;
+        const timeSec = Math.floor(g.gameTime);
         const waveText = g.boss
-          ? `W${g.wave} BOSS ${Math.max(0, Math.ceil(g.boss.hp))}/${g.boss.maxHp}`
-          : `W${g.wave} · ${g.kills}/${g.waveTotalEnemies} · LV${p.stats.level}`;
-        ctx.fillStyle = g.boss ? "#9400D3" : CONFIG.HUD_COLOR_MAIN;
-        ctx.fillText(waveText, leftX, topY);
+          ? `W${g.wave} BOSS ${Math.max(0, Math.ceil(g.boss.hp))}/${g.boss.maxHp} · LV${p.stats.level} · ${timeSec}s`
+          : `W${g.wave} · ${g.kills}/${g.waveTotalEnemies} · LV${p.stats.level} · ${timeSec}s`;
+        let line1X = leftX;
+        const waveW = ctx.measureText(waveText).width;
+        if (line1X + waveW <= maxRightX) {
+          ctx.fillStyle = g.boss ? "#9400D3" : CONFIG.HUD_COLOR_MAIN;
+          ctx.fillText(waveText, line1X, topY);
+          line1X += waveW + 8;
+        }
+        if (g.dailyMode && line1X < maxRightX) {
+          const dLabel = "DAILY";
+          const dW = ctx.measureText(dLabel).width;
+          if (line1X + dW <= maxRightX) {
+            ctx.fillStyle = "#ED80E9";
+            ctx.fillText(dLabel, line1X, topY);
+            line1X += dW + 8;
+          }
+        }
+        const coverPct = g.coverRemainingPct();
+        if (coverPct < 30 && line1X < maxRightX) {
+          const cLabel = `⚠ COVER ${coverPct}%`;
+          const cW = ctx.measureText(cLabel).width;
+          if (line1X + cW <= maxRightX) {
+            const pulse = 0.6 + 0.4 * Math.sin(g.gameTime * 6);
+            ctx.fillStyle = `rgba(255,168,150,${pulse.toFixed(2)})`;
+            ctx.fillText(cLabel, line1X, topY);
+          }
+        }
 
         const barY = topY + fontSize + 4;
-        const hpW = 92;
+        const hpW = 76;
         const hpH = 7;
         const hpR = Utils.clamp(p.health / p.maxHealth, 0, 1);
         ctx.fillStyle = CONFIG.HUD_COLOR_HP_BG;
@@ -3368,22 +3374,49 @@ class UIManager {
           : g.getColor("HUD_COLOR_HP_FG");
         if (hpR > 0) this._roundRect(ctx, leftX, barY, hpW * hpR, hpH, 3);
 
-        const xpX = leftX + hpW + 8;
-        const xpW = 68;
-        const xpR = Utils.clamp(p.stats.xp / p.stats.xpToNext, 0, 1);
-        ctx.fillStyle = CONFIG.HUD_COLOR_XP_BG;
-        this._roundRect(ctx, xpX, barY + 1, xpW, 5, 2);
-        ctx.fillStyle = CONFIG.HUD_COLOR_XP_FG;
-        if (xpR > 0) this._roundRect(ctx, xpX, barY + 1, xpW * xpR, 5, 2);
+        const tagFont = Math.max(10, fontSize - 1);
+        ctx.font = `700 ${tagFont}px ${CONFIG.HUD_FONT}`;
+        const hpText = `${Math.ceil(p.health)}`;
+        const hpNumX = leftX + hpW + 5;
+        ctx.fillStyle = CONFIG.HUD_COLOR_MAIN;
+        ctx.fillText(hpText, hpNumX, barY - 2);
 
-        let bx = xpX + xpW + 10;
-        ctx.font = `700 ${Math.max(10, fontSize - 1)}px ${CONFIG.HUD_FONT}`;
+        const xpX = hpNumX + ctx.measureText(hpText).width + 8;
+        const xpW = 54;
+        if (xpX + xpW <= maxRightX) {
+          const xpR = Utils.clamp(p.stats.xp / p.stats.xpToNext, 0, 1);
+          ctx.fillStyle = CONFIG.HUD_COLOR_XP_BG;
+          this._roundRect(ctx, xpX, barY + 1, xpW, 5, 2);
+          ctx.fillStyle = CONFIG.HUD_COLOR_XP_FG;
+          if (xpR > 0) this._roundRect(ctx, xpX, barY + 1, xpW * xpR, 5, 2);
+        }
+
+        let bx = xpX + xpW + 8;
         for (const key in p.buffs) {
           if (p.buffs[key] > 0) {
             const label = `${key.slice(0, 3).toUpperCase()}:${p.buffs[key].toFixed(0)}s`;
+            const lw = ctx.measureText(label).width;
+            if (bx + lw > maxRightX) break;
             ctx.fillStyle = CONFIG.POWERUP_COLORS[key] || "#D3D3FF";
             ctx.fillText(label, bx, barY - 2);
-            bx += ctx.measureText(label).width + 8;
+            bx += lw + 7;
+          }
+        }
+
+        const synergies = p.getSynergies();
+        const synShort = {
+          piercingOverload: "OVERLOAD",
+          vampiricRage:     "VAMP",
+          overchargedBeam:  "BEAM",
+        };
+        for (const key in synergies) {
+          if (synergies[key]) {
+            const label = synShort[key];
+            const lw = ctx.measureText(label).width;
+            if (bx + lw > maxRightX) break;
+            ctx.fillStyle = "#ED80E9";
+            ctx.fillText(label, bx, barY - 2);
+            bx += lw + 7;
           }
         }
       } else {
@@ -3508,7 +3541,7 @@ class UIManager {
       ctx.fillText("Q — Quit to Main Menu  |  E / Shift — cycle weapon", screenW / 2, screenH / 2 + 34 * s);
 
       const ws = g.player?.weaponShots || { default: 0, spread: 0, laser: 0 };
-      const statLine = `Wave ${g.wave} · Kills ${g.kills} · ${g.gameTime.toFixed(1)}s` +
+      const statLine = `Wave ${g.wave} · Kills ${g.totalKills} · ${g.gameTime.toFixed(1)}s` +
         ` · GUN:${ws.default} SHOT:${ws.spread} LASER:${ws.laser}`;
       ctx.font      = `600 ${Math.max(10, 12 * s)}px ${CONFIG.HUD_FONT}`;
       ctx.fillStyle = "rgba(211,211,255,0.22)";
@@ -3659,9 +3692,10 @@ class WaveSystem {
 
     const wf = Math.max(1, Math.log(wave + 1)) * CONFIG.WAVE_MULTIPLIER;
     let spawned = 0;
+    const pool = this._spawnPool || (this._spawnPool = []);
 
     while (budget > 0) {
-      const pool = [];
+      pool.length = 0;
       for (const entry of ENEMY_TABLE) {
         if (entry.cost <= budget && entry.unlockWave <= wave) {
           for (let w = 0; w < entry.weight; w++) pool.push(entry);
@@ -3716,8 +3750,10 @@ class WaveSystem {
 // ── CombatSystem ────────────────────────────────────────────────
 class CombatSystem {
   constructor() {
-    this._weaponHitCounts = { default: 0, spread: 0, laser: 0 };
-    this._enemyIndexMap   = new Map();
+    this._weaponHitCounts  = { default: 0, spread: 0, laser: 0 };
+    this._enemyIndexMap    = new Map();
+    this._outerCandidates  = [];
+    this._innerCandidates  = [];
   }
 
   resolveBulletCollisions(ctx) {
@@ -3789,7 +3825,7 @@ class CombatSystem {
         } else {
           const midX = (bx0 + b.x) * 0.5;
           const midY = (by0 + b.y) * 0.5;
-          const candidates = ctx.spatialHash.query(midX, midY, b.size + 60);
+          const candidates = ctx.spatialHash.query(midX, midY, b.size + 60, this._outerCandidates);
 
           for (const e of candidates) {
             if (!e.alive) continue;
@@ -3803,18 +3839,16 @@ class CombatSystem {
               e._hitFlash = 0.08;
               ctx.damageNumbers.push(DamageNumber.get(b.x, b.y, Math.ceil(dmgDealt), isCrit, false));
 
-              if (!b.isEnemy) {
-                const feel = CONFIG.WEAPON_FEEL[b.weaponType] || CONFIG.WEAPON_FEEL.default;
-                weaponHitsThisFrame[b.weaponType] = (weaponHitsThisFrame[b.weaponType] || 0) + 1;
-                const hitStopFrames = isCrit ? feel.critHitStop : feel.hitStop;
-                if (hitStopFrames > 0) ctx.triggerHitStop(hitStopFrames);
-                let shakeAmt = isCrit ? feel.critShake : feel.shake;
-                if (feel.pelletShakeStep) {
-                  const extraHits = Math.min(weaponHitsThisFrame[b.weaponType] - 1, feel.pelletShakeCapHits || 4);
-                  shakeAmt += extraHits * feel.pelletShakeStep;
-                }
-                ctx.addShake(shakeAmt, feel.big);
+              const feel = CONFIG.WEAPON_FEEL[b.weaponType] || CONFIG.WEAPON_FEEL.default;
+              weaponHitsThisFrame[b.weaponType] = (weaponHitsThisFrame[b.weaponType] || 0) + 1;
+              const hitStopFrames = isCrit ? feel.critHitStop : feel.hitStop;
+              if (hitStopFrames > 0) ctx.triggerHitStop(hitStopFrames);
+              let shakeAmt = isCrit ? feel.critShake : feel.shake;
+              if (feel.pelletShakeStep) {
+                const extraHits = Math.min(weaponHitsThisFrame[b.weaponType] - 1, feel.pelletShakeCapHits || 4);
+                shakeAmt += extraHits * feel.pelletShakeStep;
               }
+              ctx.addShake(shakeAmt, feel.big);
 
               if (b.piercing) {
                 b._hitTargets.push(e);
@@ -3843,11 +3877,15 @@ class CombatSystem {
                   b.maxPierce += 1;
                   if (b.hitCount >= b.maxPierce) hit = false;
                 }
-              } else if (!isCrit && !b.isEnemy && !b._kineticBounced &&
-                         ctx.player.mods?.kineticOverload && Math.random() < 0.25) {
+              } else if (!isCrit && !b._kineticBounced &&
+                         ctx.player.mods?.kineticOverload && ctx.rng() < 0.25) {
                 b._kineticBounced = true;
-                const next = ctx.spatialHash.query(e.x, e.y, 240)
-                  .find(o => o !== e && o.alive);
+                const nearList = ctx.spatialHash.query(e.x, e.y, 240, this._innerCandidates);
+                let next = null;
+                for (let ni = 0; ni < nearList.length; ni++) {
+                  const o = nearList[ni];
+                  if (o !== e && o.alive) { next = o; break; }
+                }
                 if (next) {
                   const speed = Math.hypot(b.dx, b.dy);
                   const ang   = Math.atan2(next.y - e.y, next.x - e.x);
@@ -3871,13 +3909,15 @@ class CombatSystem {
               const ei = enemyIndexMap.get(e);
               if (e.hp <= 0 && ei !== undefined) {
                 const mods = ctx.player.mods || {};
-                if (!b.isEnemy && b.weaponType === "spread" && mods.detonatorPellets) {
+                if (b.weaponType === "spread" && mods.detonatorPellets) {
                   let splashR = 70;
                   if (mods.detonatorWide) splashR *= 1.6;
                   const splashRSq  = splashR * splashR;
                   const inCorrupt  = ctx.isInCorruption(e.x, e.y);
                   const dmgMult    = (mods.detonatorCorrupt && inCorrupt) ? 2 : 1;
-                  for (const other of ctx.spatialHash.query(e.x, e.y, splashR)) {
+                  const splashList = ctx.spatialHash.query(e.x, e.y, splashR, this._innerCandidates);
+                  for (let si = 0; si < splashList.length; si++) {
+                    const other = splashList[si];
                     if (other === e || !other.alive) continue;
                     if (Utils.distSq(e.x, e.y, other.x, other.y) <= splashRSq) {
                       const splashDmg = b.damage * 0.5 * dmgMult;
@@ -3895,16 +3935,16 @@ class CombatSystem {
                 }
                 const lastIdx    = ctx.enemies.length - 1;
                 const movedEnemy = ctx.enemies[lastIdx];
-                if (!b.isEnemy && ctx.player.mods?.corrosiveRounds) {
+                if (ctx.player.mods?.corrosiveRounds) {
                   ctx.triggerCorrosivePulse(e.x, e.y);
                 }
                 // Ricochet/Beam mastery: a kill scored via the mod's
                 // corruption-branch bullet also seeds a corrosive pulse,
                 // tying every ascension path back into the same mechanic.
-                if (!b.isEnemy && b._ricochetBoosted && ctx.player.mods?.ricochetMastery && ctx.player.mods?.ricochetCorrupt) {
+                if (b._ricochetBoosted && ctx.player.mods?.ricochetMastery && ctx.player.mods?.ricochetCorrupt) {
                   ctx.triggerCorrosivePulse(e.x, e.y);
                 }
-                if (!b.isEnemy && b._corruptPierceGranted && ctx.player.mods?.beamMastery && ctx.player.mods?.beamCorrupt) {
+                if (b._corruptPierceGranted && ctx.player.mods?.beamMastery && ctx.player.mods?.beamCorrupt) {
                   ctx.triggerCorrosivePulse(e.x, e.y);
                 }
                 ctx.handleEnemyDeath(e, ei);
@@ -3926,17 +3966,15 @@ class CombatSystem {
               ctx.damageNumbers.push(DamageNumber.get(b.x, b.y, Math.ceil(dmgDealt), isCrit, true));
               ctx.spawnParticles(b.x, b.y, b.color, 4);
 
-              if (!b.isEnemy) {
-                const feel = CONFIG.WEAPON_FEEL[b.weaponType] || CONFIG.WEAPON_FEEL.default;
-                const shakeAmt = (isCrit ? feel.critShake : feel.shake) * 0.5;
-                if (shakeAmt > 0) ctx.addShake(shakeAmt, false);
-                if (ctx.player.lifesteal > 0) {
-                  const healMult = ctx.player.getSynergies().vampiricRage ? 2 : 1;
-                  ctx.player.health = Math.min(
-                    ctx.player.maxHealth,
-                    ctx.player.health + b.damage * ctx.player.lifesteal * healMult
-                  );
-                }
+              const feel = CONFIG.WEAPON_FEEL[b.weaponType] || CONFIG.WEAPON_FEEL.default;
+              const shakeAmt = (isCrit ? feel.critShake : feel.shake) * 0.5;
+              if (shakeAmt > 0) ctx.addShake(shakeAmt, false);
+              if (ctx.player.lifesteal > 0) {
+                const healMult = ctx.player.getSynergies().vampiricRage ? 2 : 1;
+                ctx.player.health = Math.min(
+                  ctx.player.maxHealth,
+                  ctx.player.health + b.damage * ctx.player.lifesteal * healMult
+                );
               }
 
               if (b.piercing) {
@@ -4065,6 +4103,8 @@ class Game {
     this.cssHeight  = window.innerHeight;
     this.worldScale = 1;
     this.safeTop    = 0;
+    this.safeRight  = 0;
+    this.safeBottom = 0;
     this.safeLeft   = 0;
 
     const game = this;
@@ -4083,6 +4123,7 @@ class Game {
       bulletPool: game.bulletPool,
       trailMgr: game.trailMgr,
       fixedStep: game._FIXED_STEP,
+      rng: () => game.rng(),
       checkWallCollision: (x, y, size) => game.checkWallCollision(x, y, size),
       spawnParticles: (x, y, color, count) => game.spawnParticles(x, y, color, count),
       addShake: (amount, big) => game._addShake(amount, big),
@@ -4212,14 +4253,19 @@ class Game {
     this.canvas.width  = Math.round(cssW * dpr);
     this.canvas.height = Math.round(cssH * dpr);
 
-    const rootStyle = getComputedStyle(document.documentElement);
-    this.safeTop  = parseFloat(rootStyle.getPropertyValue("--sat")) || 0;
-    this.safeLeft = parseFloat(rootStyle.getPropertyValue("--sal")) || 0;
+    const probe = document.getElementById("safeAreaProbe");
+    if (probe) {
+      const ps = getComputedStyle(probe);
+      this.safeTop    = parseFloat(ps.paddingTop) || 0;
+      this.safeRight  = parseFloat(ps.paddingRight) || 0;
+      this.safeBottom = parseFloat(ps.paddingBottom) || 0;
+      this.safeLeft   = parseFloat(ps.paddingLeft) || 0;
+    }
 
     const isLandscapeMobile = cssW > cssH && cssH < 500;
     this.uiScale = isLandscapeMobile
-      ? Utils.clamp(Math.min(this.width / 800, this.height / 400), 0.55, 1.2)
-      : Utils.clamp(Math.min(this.width / 800, this.height / 600), 0.7, 2.0);
+      ? Utils.clamp(Math.min(cssW / 800, cssH / 420), 0.65, 0.85)
+      : Utils.clamp(Math.min(cssW / 900, cssH / 650), 0.75, 1.35);
     document.documentElement.style.setProperty("--ui-scale", this.uiScale);
     GlowCache.clear();
   }
@@ -4259,6 +4305,7 @@ class Game {
 
     this.wave      = 1;
     this.kills     = 0;
+    this.totalKills = 0;
     this.gameTime  = 0;
     this.lastTime  = performance.now();
     this.cameraShake  = 0;
@@ -4291,7 +4338,7 @@ class Game {
 
     this.damageNumbers = [];
 
-    this.setWeaponLabel({ default: "GUN", spread: "SHOTGUN", laser: "LASER" }[this.player.weapon] || "GUN");
+    this.setWeaponLabel({ default: "GUN", spread: "SHOT", laser: "LASER" }[this.player.weapon] || "GUN", this.player.weapon);
 
     this.audio.startAmbient();
     this.audio.setAmbientIntensity(0);
@@ -4351,6 +4398,10 @@ class Game {
       }
     }
 
+    if (this.fsm.is(GameState.GAME_OVER) && this.damageFlash > 0) {
+      this.damageFlash = Math.max(0, this.damageFlash - 1.8 * frameDt);
+    }
+
     const alpha = this._accumulator / this._FIXED_STEP;
     this._draw(alpha);
   }
@@ -4375,37 +4426,46 @@ class Game {
 
     const weaponSwitchRequested =
       this.input.keys["e"] || this.input.keys["shift"] || this.input._weaponPressed;
+    const key1 = this.input.keys["1"];
+    const key2 = this.input.keys["2"];
+    const key3 = this.input.keys["3"];
     this.input.keys["e"]      = false;
     this.input.keys["shift"]  = false;
+    this.input.keys["1"]      = false;
+    this.input.keys["2"]      = false;
+    this.input.keys["3"]      = false;
     this.input._weaponPressed = false;
     if (state === GameState.PLAYING) {
       const labels = { default: "GUN", spread: "SHOT", laser: "LASER" };
-      if (this.input.keys["1"]) {
-        this.input.keys["1"] = false;
+      if (key1) {
         this.player.weapon = "default";
-        this.setWeaponLabel(labels.default);
-      } else if (this.input.keys["2"]) {
-        this.input.keys["2"] = false;
+        this.setWeaponLabel(labels.default, "default");
+      } else if (key2) {
         this.player.weapon = "spread";
-        this.setWeaponLabel(labels.spread);
-      } else if (this.input.keys["3"]) {
-        this.input.keys["3"] = false;
+        this.setWeaponLabel(labels.spread, "spread");
+      } else if (key3) {
         this.player.weapon = "laser";
-        this.setWeaponLabel(labels.laser);
+        this.setWeaponLabel(labels.laser, "laser");
       } else if (weaponSwitchRequested) {
         const modes = ["default", "spread", "laser"];
         const idx   = modes.indexOf(this.player.weapon);
         this.player.weapon = modes[(idx + 1) % modes.length];
-        this.setWeaponLabel(labels[this.player.weapon] || "GUN");
+        this.setWeaponLabel(labels[this.player.weapon] || "GUN", this.player.weapon);
       }
     }
   }
 
-  setWeaponLabel(label) {
+  setWeaponLabel(label, weapon = "default") {
     const weaponBtn = document.getElementById("weaponBtn");
-    if (weaponBtn) weaponBtn.textContent = label;
+    if (weaponBtn) {
+      weaponBtn.textContent = label;
+      weaponBtn.dataset.weapon = weapon;
+    }
     const weaponBtnPC = document.getElementById("weaponBtnPC");
-    if (weaponBtnPC) weaponBtnPC.textContent = label;
+    if (weaponBtnPC) {
+      weaponBtnPC.textContent = label;
+      weaponBtnPC.dataset.weapon = weapon;
+    }
   }
 
   // ── Fixed-step physics update ──────────────────────────────────────────────
@@ -4413,6 +4473,10 @@ class Game {
   _update(dt) {
     if (DEBUG) console.assert(dt === this._FIXED_STEP, "_update called with non-fixed dt:", dt);
     this.gameTime += dt;
+    BackgroundLayer.update(dt);
+    if (this.damageFlash > 0) {
+      this.damageFlash = Math.max(0, this.damageFlash - 1.8 * dt);
+    }
 
     this.spatialHash.clear();
     for (const e of this.enemies) this.spatialHash.insert(e);
@@ -4504,6 +4568,7 @@ class Game {
         }
         this.meta.awardCoins(this.wave * 3, 0);
         this.player.addXP(50 + this.wave * 5);
+        this.totalKills++;
         this.boss = null;
       }
     }
@@ -4561,7 +4626,7 @@ class Game {
     ctx.fillRect(0, 0, this.width, this.height);
 
     const waveLevel  = Utils.clamp(this.wave / 15, 0, 1);
-    BackgroundLayer.draw(ctx, this.width, this.height, this._FIXED_STEP, waveLevel, !!this.boss);
+    BackgroundLayer.draw(ctx, this.width, this.height, waveLevel, !!this.boss);
 
     ctx.save();
 
@@ -4689,8 +4754,8 @@ class Game {
     if (this._bossDeathBursts.length > 0) this._drawBossDeathBursts(ctx);
 
     // ── Enemy HP bars (single batched pass, damaged enemies only) ──────────
-    const barW = 44 * this.uiScale;
-    const barH = 5  * this.uiScale;
+    const barW = 44;
+    const barH = 5;
     ctx.fillStyle = CONFIG.WALL_HP_COLOR;
     for (const e of this.enemies) {
       if (e.hp >= e.maxHp || e.maxHp <= 0) continue;
@@ -4754,7 +4819,6 @@ class Game {
       ctx.strokeStyle = `rgba(205,28,24,${(a * 0.65).toFixed(3)})`;
       ctx.lineWidth = edge;
       ctx.strokeRect(edge * 0.5, edge * 0.5, sw - edge, sh - edge);
-      this.damageFlash = Math.max(0, this.damageFlash - 1.8 / 60);
     }
 
     this._drawTouchControls(ctx);
@@ -4788,8 +4852,8 @@ class Game {
     for (const b of this._bossDeathBursts) {
       const t     = Utils.clamp(b.age / b.life, 0, 1);
       const ease  = 1 - (1 - t) * (1 - t);
-      const maxR  = 220 * this.uiScale;
-      const r     = 24 * this.uiScale + ease * maxR;
+      const maxR  = 220;
+      const r     = 24 + ease * maxR;
       const alpha = 1 - t;
 
       ctx.save();
@@ -4801,7 +4865,7 @@ class Game {
       ctx.fill();
 
       ctx.strokeStyle = this._hexA(b.color, 0.38 * alpha);
-      ctx.lineWidth   = 6 * this.uiScale;
+      ctx.lineWidth   = 6;
       ctx.beginPath();
       ctx.arc(b.x, b.y, r * 0.78, 0, Math.PI * 2);
       ctx.stroke();
@@ -4810,7 +4874,7 @@ class Game {
         const coreAlpha = (1 - t / 0.35) * 0.65;
         ctx.fillStyle = `rgba(255,255,255,${coreAlpha.toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(b.x, b.y, 32 * this.uiScale * (1 - t), 0, Math.PI * 2);
+        ctx.arc(b.x, b.y, 32 * (1 - t), 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -5134,12 +5198,12 @@ class Game {
   // ── Ghost Replay (Daily Challenge) ─────────────────────────────────────
   _recordGhostTick(dx, dy, aimAngle, shooting) {
     const rec = this.ghostRecording;
-    if (!rec) return;
+    if (!rec || !this.player) return;
     rec.tickCounter++;
     if (rec.tickCounter % 3 !== 0) return; // ~20Hz at a 60Hz fixed step
     rec.samples.push(
-      Math.round(dx * 100) / 100,
-      Math.round(dy * 100) / 100,
+      Math.round(this.player.x * 10) / 10,
+      Math.round(this.player.y * 10) / 10,
       Math.round(aimAngle * 1000) / 1000,
       shooting ? 1 : 0,
     );
@@ -5153,12 +5217,23 @@ class Game {
       if (!raw) return;
       const data = JSON.parse(raw);
       if (!data || !Array.isArray(data.samples) || data.samples.length < 4) return;
+      const isV2 = data.version === 2;
       this.ghostPlayback = {
+        version: isV2 ? 2 : 1,
         samples: data.samples,
         wave: data.wave || 0,
         idx: 0, tickCounter: 0,
-        dx: 0, dy: 0, aim: 0, shoot: false,
-        x: this.width / 2, y: this.height / 2,
+        dx: 0, dy: 0,
+        prevX: isV2 ? data.samples[0] : this.width / 2,
+        prevY: isV2 ? data.samples[1] : this.height / 2,
+        nextX: isV2 ? data.samples[0] : this.width / 2,
+        nextY: isV2 ? data.samples[1] : this.height / 2,
+        prevAim: isV2 ? data.samples[2] : 0,
+        nextAim: isV2 ? data.samples[2] : 0,
+        aim: isV2 ? data.samples[2] : 0,
+        shoot: false,
+        x: isV2 ? data.samples[0] : this.width / 2,
+        y: isV2 ? data.samples[1] : this.height / 2,
         alive: true,
       };
     } catch (e) {  }
@@ -5167,6 +5242,28 @@ class Game {
   _updateGhostPlayback(dt) {
     const g = this.ghostPlayback;
     if (!g || !g.alive) return;
+    if (g.version === 2) {
+      const stepTick = g.tickCounter % 3;
+      if (stepTick === 0) {
+        const i = g.idx * 4;
+        if (i >= g.samples.length) { g.alive = false; return; }
+        g.prevX   = g.x;
+        g.prevY   = g.y;
+        g.prevAim = g.aim;
+        g.nextX   = g.samples[i];
+        g.nextY   = g.samples[i + 1];
+        g.nextAim = g.samples[i + 2];
+        g.shoot   = g.samples[i + 3] === 1;
+        g.idx++;
+      }
+      const t = (stepTick + 1) / 3;
+      g.x = Utils.lerp(g.prevX, g.nextX, t);
+      g.y = Utils.lerp(g.prevY, g.nextY, t);
+      const aimDiff = Math.atan2(Math.sin(g.nextAim - g.prevAim), Math.cos(g.nextAim - g.prevAim));
+      g.aim = g.prevAim + aimDiff * t;
+      g.tickCounter++;
+      return;
+    }
     if (g.tickCounter % 3 === 0) {
       const i = g.idx * 4;
       if (i >= g.samples.length) { g.alive = false; return; }
@@ -5192,6 +5289,7 @@ class Game {
         if (thisScore <= prevScore) return;
       }
       localStorage.setItem(key, JSON.stringify({
+        version: 2,
         wave: this.wave,
         gameTime: this.gameTime,
         samples: this.ghostRecording.samples,
@@ -5337,11 +5435,12 @@ class Game {
 
   _handleEnemyDeath(enemy, index) {
     enemy.alive = false;
-    if (Math.random() < 0.2) {
-      const type = CONFIG.POWERUP_TYPES[Math.floor(Math.random() * CONFIG.POWERUP_TYPES.length)];
-      this.powerups.push({ x: enemy.x, y: enemy.y, type, size: 12 * this.uiScale, color: CONFIG.POWERUP_COLORS[type] });
+    if (this.rng() < 0.2) {
+      const type = CONFIG.POWERUP_TYPES[Math.floor(this.rng() * CONFIG.POWERUP_TYPES.length)];
+      this.powerups.push({ x: enemy.x, y: enemy.y, type, size: 12, color: CONFIG.POWERUP_COLORS[type] });
     }
     this.kills++;
+    this.totalKills = (this.totalKills || 0) + 1;
     this.player.addXP(10 + Math.floor(Math.log2(this.wave + 1)) * 2);
     this.spawnParticles(enemy.x, enemy.y, enemy.color, 22);
     this.audio.playEnemyDeath();
@@ -5371,7 +5470,11 @@ class Game {
   _drawAimReticle(ctx, alpha) {
     const p = this.player;
     if (!p || !p.alive || this.fsm.isNot(GameState.PLAYING)) return;
-    if (!this.input.isMobile && !this.input._mouseMoved) return;
+    const arrowAiming = !this.input.isMobile && (
+      this.input.keys["arrowup"] || this.input.keys["arrowdown"] ||
+      this.input.keys["arrowleft"] || this.input.keys["arrowright"]
+    );
+    if (!this.input.isMobile && !this.input._mouseMoved && !arrowAiming) return;
 
     const px = Utils.lerp(p.prevX, p.x, alpha);
     const py = Utils.lerp(p.prevY, p.y, alpha);

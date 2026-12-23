@@ -120,6 +120,17 @@ body {
   touch-action: none;
 }
 
+#safeAreaProbe {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  visibility: hidden;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+
 /* ─────────────────────────────────────────────────────────────
    4. GLASSMORPHISM BASE
    ───────────────────────────────────────────────────────────── */
@@ -358,8 +369,6 @@ button {
     transform var(--dur-fast) var(--ease-snap),
     box-shadow var(--dur-med) var(--ease-out),
     background-color var(--dur-med) var(--ease-out);
-  
-  will-change: transform;
 }
 
 button:active {
@@ -742,8 +751,8 @@ button:active {
   .btn--weapon {
     bottom: calc(20px + env(safe-area-inset-bottom, 0px));
     right: calc(16px + env(safe-area-inset-right, 0px));
-    width: 58px;
-    height: 54px;
+    width: 56px;
+    height: 56px;
   }
 
   .btn--quit {
@@ -1116,24 +1125,39 @@ button:active {
   position: absolute;
   bottom: calc(20px + env(safe-area-inset-bottom, 0px));
   right: calc(16px + env(safe-area-inset-right, 0px));
-  min-width: 54px;
-  min-height: 54px;
-  width: calc(64px * var(--ui-scale));
-  height: calc(56px * var(--ui-scale));
+  min-width: 56px;
+  min-height: 56px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
   background: rgba(20, 4, 13, 0.76);
   border: 2px solid rgba(205, 28, 24, 0.45);
   color: var(--warm-glow);
   font-family: var(--font-display);
-  font-size: calc(0.65rem * var(--text-scale));
-  letter-spacing: 1px;
+  font-size: calc(0.62rem * var(--text-scale));
+  letter-spacing: 0.5px;
   display: flex;
   align-items: center;
   justify-content: center;
   box-shadow: var(--glow-primary);
   pointer-events: auto;
   touch-action: none;
-  transition: background var(--dur-fast), opacity var(--dur-fast);
+  transition: background var(--dur-fast), border-color var(--dur-fast), opacity var(--dur-fast);
+}
+
+.btn--weapon[data-weapon="default"],
+.btn--weapon-pc[data-weapon="default"] {
+  border-color: rgba(205, 28, 24, 0.65);
+}
+
+.btn--weapon[data-weapon="spread"],
+.btn--weapon-pc[data-weapon="spread"] {
+  border-color: rgba(255, 168, 150, 0.75);
+}
+
+.btn--weapon[data-weapon="laser"],
+.btn--weapon-pc[data-weapon="laser"] {
+  border-color: rgba(148, 0, 211, 0.8);
 }
 
 .btn--weapon:active {

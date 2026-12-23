@@ -62,7 +62,7 @@ built for flawless high-Hz performance, entirely hand-rolled:
 - **SpatialHash Broad-Phase** — O(N) collision queries via a spatial hash grid with pooled bucket arrays, zero per-tick GC allocation
 - **GameFSM State Management** — a finite state machine drives menu, playing, paused, level-up, ascension, and game-over transitions, with fault-tolerant save/resume hooked to tab visibility
 - **GlowCache Pre-Rendering** — every glow effect is pre-rendered to an offscreen canvas and cached by color/size, eliminating live `shadowBlur` calls in hot entity, boss, pillar, and trail render loops
-- **Zero-GC Hot Loops & Cached Assets** — cached `BackgroundLayer` grid pattern, pre-allocated `TrailManager` ring slots with 3-bucket stroke alpha rendering, persistent `_combatCtx` / `_waveCtx` / `_enemyIndexMap` buffers (zero per-tick wrapper/map allocations), and a shared procedural noise `AudioBuffer`
+- **Zero-GC Hot Loops & Cached Assets** — cached `BackgroundLayer` grid pattern + `256×256` scaled vignette, pooled `TrailManager` ring records with 3-bucket stroke alpha rendering, persistent `_combatCtx` / `_waveCtx` / `_enemyIndexMap` / `_spawnPool` / `_outerCandidates` / `_innerCandidates` buffers (zero per-tick allocations), and a shared procedural noise `AudioBuffer`
 - **Adaptive Performance Budgeting** — a rolling frame-time watchdog detects `hardwareConcurrency` and struggling hardware, triggering a one-way `lowPowerMode` that trims particles and glow without interrupting play
 - **Advanced Memory Pooling & Compaction** — bullets, particles, and floating damage numbers run through custom object pools; dead entities are bulk-compacted, and active in-game HUD buttons omit live `backdrop-filter` blur over the canvas
 - **Batched Rendering Passes** — `ctx.save()`/`restore()` grouped by category to cut draw-call overhead
@@ -74,7 +74,7 @@ built for flawless high-Hz performance, entirely hand-rolled:
 not a desktop game with touch duct-taped on — mobile is a first-class citizen:
 
 - **HiDPI & logical arena scaling** — DPR-capped canvas (`<= 2x`) with `worldScale` guaranteeing at least a `960×540` logical arena on phones, paired with a separate `1:1` CSS-pixel `dpr` pass so HUD text and floating stick rings render razor-sharp directly under your thumbs
-- **compact landscape HUD & safe areas** — on `< 500px` landscape screens, the top-left HUD collapses into a `<= 46px` horizontal strip offset by `env(safe-area-inset-*)`, keeping the left move zone clear
+- **compact landscape HUD & safe areas** — on `< 500px` landscape screens, the top-left HUD collapses into a `<= 46px` horizontal strip measured via a DOM `env(safe-area-inset-*)` probe and clamped clear of right-side buttons, keeping the left move zone unobstructed
 - **orientation lock + rotate prompt** — locks landscape where supported, prompts if held in portrait
 - **floating dual-zone twin-stick + AUTO/TWIN toggle** — left half spawns a floating analog move stick (dead-zone curve + soft tether); right half spawns a floating directional aim stick with subtle ±12° LOS aim-assist. Defaults to **AUTO** (smooth auto-aim + auto-fire when your right thumb is lifted, instant manual override on drag) or switch anytime to **TWIN** (manual twin-stick firing)
 - **mobile fairness tuning & haptics** — `0.8×` graze hurtbox, `0.9×` enemy bullet speed, lower-right thumb-arc weapon button, and 120ms-throttled `navigator.vibrate` pulses
@@ -86,7 +86,7 @@ not a desktop game with touch duct-taped on — mobile is a first-class citizen:
 ### dynamic wave budgeting & daily challenges
 enemies spawn via a **Threat Budget System** scaling with `Math.min(60, 8 + wave * 3)`, buying enemies from an unlocked bestiary until budget's spent — a smooth escalating curve instead of flat random spawns.
 
-- **Daily Challenge Mode** — a seeded run via a `Mulberry32` PRNG keyed to the current UTC date, with a 🔥 day-streak counter, a rolling history strip, a personal-best ghost replay, and a Wordle-style "Copy Result" clipboard export
+- **Daily Challenge Mode** — a deterministic seeded run via a `Mulberry32` PRNG keyed to the current UTC date (driving spawns, crits, powerup drops, and mod rolls), with a 🔥 day-streak counter, a rolling history strip, a position-interpolated personal-best ghost replay, and a Wordle-style "Copy Result" clipboard export
 
 ### environment, cover & hazards
 - **line-of-sight AI** — ranged enemies and bosses use Liang–Barsky parametric clipping raycasts to check cover before engaging
@@ -94,7 +94,7 @@ enemies spawn via a **Threat Budget System** scaling with `Math.min(60, 8 + wave
 - **corruption zones** — spread periodically across the arena (and always from a defeated boss), dealing damage-over-time to player and enemies alike while amplifying specific ascension mods and the ambient audio bed
 
 ### end-of-run summary
-dying displays the **MISSION FAILED** overlay with a **Run Summary** card (Kills, Wave, Time, Level, Most-Used Weapon, and Coins Earned), persists your local leaderboard entry and personal-best Daily Challenge ghost, and enables the Wordle-style **Copy Result** clipboard export on Daily runs.
+dying displays the **MISSION FAILED** overlay with a **Run Summary** card (Total Run Kills, Wave, Time, Level, Most-Used Weapon, and Coins Earned), persists your local leaderboard entry and personal-best Daily Challenge ghost, and enables the Wordle-style **Copy Result** clipboard export on Daily runs.
 
 <br/>
 
