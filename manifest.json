@@ -1,0 +1,19 @@
+{
+  "name": "KritikShoot — Survival Arena",
+  "short_name": "KritikShoot",
+  "description": "Zero-dependency tactical top-down survival arena shooter.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0B0D10",
+  "theme_color": "#FF4D1A",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "type": "image/svg+xml",
+      "sizes": "any",
+      "purpose": "any maskable"
+    }
+  ]
+}

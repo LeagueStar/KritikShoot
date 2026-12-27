@@ -1,23 +1,23 @@
 <div align="center">
 
-# 🩸 KRITIKSHOOT
-### *crimson-void survival, no cap*
+# ◈ KRITIKSHOOT
+### *signal zero — tactical void survival*
 
 <sub>a top-down arena shooter built completely from scratch — no engine, no libraries, no image assets, just vanilla JS doing the most</sub>
 
 <br/>
 
-[![Play Live](https://img.shields.io/badge/▶_PLAY_NOW-CD1C18?style=for-the-badge&logo=googlechrome&logoColor=white)](https://leaguestar.github.io/KritikShoot/)
-[![Vanilla JS](https://img.shields.io/badge/Vanilla-JavaScript-f7df1e?style=for-the-badge&logo=javascript&logoColor=black)]()
-[![HTML5 Canvas](https://img.shields.io/badge/HTML5-Canvas-9400D3?style=for-the-badge&logo=html5&logoColor=white)]()
-[![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-14040D?style=for-the-badge)]()
-[![Web Audio](https://img.shields.io/badge/Audio-Procedural-ED80E9?style=for-the-badge)]()
+[![Play Live](https://img.shields.io/badge/▶_PLAY_NOW-FF4D1A?style=for-the-badge&logo=googlechrome&logoColor=white)](https://leaguestar.github.io/KritikShoot/)
+[![Vanilla JS](https://img.shields.io/badge/Vanilla-JavaScript-F5B82E?style=for-the-badge&logo=javascript&logoColor=black)]()
+[![HTML5 Canvas](https://img.shields.io/badge/HTML5-Canvas-38D9F5?style=for-the-badge&logo=html5&logoColor=black)]()
+[![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero-0B0D10?style=for-the-badge)]()
+[![Web Audio](https://img.shields.io/badge/Audio-Procedural-FF2A5F?style=for-the-badge)]()
 
 </div>
 
 <br/>
 
-> blood-red primaries, electric violet accents, lavender highlights, burning against a near-black void. you fly a delta-wing fighter through relentless neon swarms, and the arena itself starts corrupting around you. every frame is earned, not borrowed.
+> international signal orange, ice-steel cyan, and phosphor amber burning against a matte carbon-slate void. you fly a delta-wing fighter through relentless geometric swarms, and the arena itself starts corrupting around you. every frame is earned, not borrowed.
 
 <br/>
 
@@ -30,7 +30,7 @@
 | 📱 **plays on** | desktop *and* mobile, first-class parity, not bolted-on touch |
 | 🔒 **runs at** | locked, interpolated 60Hz |
 | 💾 **saves** | persistent meta-progression + local leaderboard + ghost replays, no backend required |
-| 🎨 **theme** | "Blood Orchid" — chili-spice reds fused with wisteria-bloom violets |
+| 🎨 **theme** | "Signal Zero" — matte carbon-slate void with signal orange, ice-steel cyan, and phosphor amber |
 | 👻 **the hook** | corruption zones reshape the arena and your build, and your daily-challenge ghost races you |
 
 <br/>
@@ -58,12 +58,13 @@ and on **Daily Challenge** runs, a translucent **ghost of your personal-best run
 built for flawless high-Hz performance, entirely hand-rolled:
 
 - **Fixed-Timestep Physics + Temporal Interpolation** — an accumulator decouples physics (locked 60Hz) from the render loop; every entity caches `prevX`/`prevY` and renders via `lerp`, eliminating stutter on 120Hz/144Hz displays
-- **Swept-Circle CCD Collision** — fast bullets and entities resolve with continuous collision detection so nothing tunnels through at speed
-- **SpatialHash Broad-Phase** — O(N) collision queries via a spatial hash grid with pooled bucket arrays, zero per-tick GC allocation
-- **GameFSM State Management** — a finite state machine drives menu, playing, paused, level-up, ascension, and game-over transitions, with fault-tolerant save/resume hooked to tab visibility
+- **Swept-Circle & Swept-AABB CCD Collision** — fast bullets and entities resolve with continuous collision detection (`sweepCircle` + `sweepSegmentRect`) against both enemies and walls/crates so nothing tunnels through at speed
+- **SpatialHash Broad-Phase** — O(N) collision queries via a spatial hash grid with pooled bucket arrays and isolated `_outerCandidates` / `_innerCandidates` scratch buffers, zero per-tick GC allocation
+- **GameFSM State Management** — a finite state machine drives menu, playing, paused, level-up (with queued multi-kill level-ups), ascension, and game-over transitions, with fault-tolerant save/resume hooked to tab visibility
 - **GlowCache Pre-Rendering** — every glow effect is pre-rendered to an offscreen canvas and cached by color/size, eliminating live `shadowBlur` calls in hot entity, boss, pillar, and trail render loops
-- **Zero-GC Hot Loops & Cached Assets** — cached `BackgroundLayer` grid pattern + `256×256` scaled vignette, pooled `TrailManager` ring records with 3-bucket stroke alpha rendering, persistent `_combatCtx` / `_waveCtx` / `_enemyIndexMap` / `_spawnPool` / `_outerCandidates` / `_innerCandidates` buffers (zero per-tick allocations), and a shared procedural noise `AudioBuffer`
-- **Adaptive Performance Budgeting** — a rolling frame-time watchdog detects `hardwareConcurrency` and struggling hardware, triggering a one-way `lowPowerMode` that trims particles and glow without interrupting play
+- **Zero-GC Hot Loops & Cached Assets** — cached `BackgroundLayer` grid pattern + `256×256` scaled vignette, pooled `TrailManager` ring records with 3-bucket stroke alpha rendering, scalar Liang–Barsky raycasting, cached `isMobile` media-query listener, persistent `_combatCtx` / `_waveCtx` / `_enemyIndexMap` / `_wallHash` / `_spawnPool` / `_synergyCache` buffers, and a shared procedural noise `AudioBuffer`
+- **Adaptive Performance Budgeting** — a rolling frame-time watchdog detects `hardwareConcurrency` and struggling hardware, triggering a one-way `lowPowerMode` that trims particles/glow, disables `DecalLayer`, and simplifies synth sequencer voices without interrupting play
+- **Persistent Fading `DecalLayer`** — an offscreen arena canvas stamps dash thruster arcs, exploder/boss scorch rings, Rail-Arc wall streaks, and collapsed wall rubble with a lightweight 15-frame `destination-out` fade pass
 - **Advanced Memory Pooling & Compaction** — bullets, particles, and floating damage numbers run through custom object pools; dead entities are bulk-compacted, and active in-game HUD buttons omit live `backdrop-filter` blur over the canvas
 - **Batched Rendering Passes** — `ctx.save()`/`restore()` grouped by category to cut draw-call overhead
 
@@ -83,10 +84,16 @@ not a desktop game with touch duct-taped on — mobile is a first-class citizen:
 
 ## 🎮 gameplay systems
 
-### dynamic wave budgeting & daily challenges
-enemies spawn via a **Threat Budget System** scaling with `Math.min(60, 8 + wave * 3)`, buying enemies from an unlocked bestiary until budget's spent — a smooth escalating curve instead of flat random spawns.
+### dynamic wave budgeting, anomalies & daily rival challenges
+enemies spawn via a **Threat Budget System** scaling with `Math.min(60, 4 + wave * 3)` (with Wave 1 onboarding at `4`), buying enemies from an unlocked bestiary until budget's spent — a smooth escalating curve instead of flat random spawns.
 
-- **Daily Challenge Mode** — a deterministic seeded run via a `Mulberry32` PRNG keyed to the current UTC date (driving spawns, crits, powerup drops, and mod rolls), with a 🔥 day-streak counter, a rolling history strip, a position-interpolated personal-best ghost replay, and a Wordle-style "Copy Result" clipboard export
+- **Tactical Wave Anomalies** — starting at Wave 4, every 3rd non-boss wave rolls a deterministic `worldRng` **Arena Anomaly** (`SWARM SURGE`, `OVERCLOCKED CRITS`, `VOLATILE ARENA`, `ION STORM — LOW COVER`) announced during wave transition and awarding bonus Credits on clear
+- **Daily Challenge Mode & Rival Links** — a deterministic dual-stream (`worldRng` + `combatRng`) seeded run via `Mulberry32` keyed to the current UTC date, with a day-streak counter, rolling history strip, resolution-independent normalized `v3` ghost replay, Wordle-style **COPY LOG** export, and shareable `#challenge=<payload>` **CHALLENGE LINK** URLs that spawn your friend's amber rival ghost live in your arena
+
+### kinetic dash, bullet graze & signal combo
+- **Kinetic Dash (`Shift` / `Right-Click` / Mobile `DASH`)** — `0.16s` burst at `3.1×` speed with `0.20s` invulnerability frames, `1.5s` cooldown, 5 pooled cyan ghost-afterimages, and a diegetic cooldown arc around the ship
+- **Bullet Graze & Overcharge** — dashing through or passing within `24px` of an enemy bullet triggers **GRAZE** (`+20%` fire rate Overcharge for `2.0s`, `+10` XP, and harmonic synth ping)
+- **Physical Pickups & Signal Combo** — defeated enemies scatter pooled **XP Shards** and **Credit Cells** that magnetize into your ship and auto-vacuum on wave clear, scaled by a **Signal Combo Multiplier** (`1x → 2x → 4x → 8x` with `3.5s` decay, reset on unshielded hull damage)
 
 ### environment, cover & hazards
 - **line-of-sight AI** — ranged enemies and bosses use Liang–Barsky parametric clipping raycasts to check cover before engaging
@@ -98,20 +105,34 @@ dying displays the **MISSION FAILED** overlay with a **Run Summary** card (Total
 
 <br/>
 
-## ⚔️ arsenal & progression
+### 🚀 3 playable ship chassis
+select or unlock specialized hulls directly in the **Launch Bay Hangar** (live-rendered on the menu backdrop):
 
-### weapons — cycle with `E` / `Shift` or select directly with `1` / `2` / `3`
-1. **Default Gun (`1`)** — `1.0×` base fire delay, reliable single-target damage
-2. **Shotgun / Spread (`2`)** — `1.35×` fire delay, dense 6-pellet burst in a 40° cone balanced for mid-range burst
-3. **Piercing Laser (`3`)** — `1.25×` fire delay, high-velocity warm-glow (`#FFA896`) bolt punching through up to 4 distinct targets (6 under Piercing Overload)
+1. **MK-I VIPER** *(Default)* — balanced delta-wing (`100%` HP, `100%` speed, `1` dash charge)
+2. **MK-II PHANTOM** *(`180 CR`)* — stealth interceptor (`-25%` HP, `+8%` speed, `-20%` hitbox, `2` dash charges, `+50%` graze radius & Overcharge duration)
+3. **MK-III BASTION** *(`240 CR`)* — heavy twin-hull gunship (`+40%` HP, `-12%` speed, `+30%` blast radius & wider Rail-Arc, radial Armor-Plating shockwave on hull hit)
 
-### in-run leveling
-kills grant XP. leveling up pauses the game for a stackable upgrade:
+### 🔥 boss rush & overdrive protocols (T1–T4)
+- **Boss Rush Mode** — fight **THE SENTINEL → THE HYDRA → THE ARCHITECT → SIGNAL ZERO** back-to-back with smooth tier scaling, full HP restoration + bonus Prototype/Overclocked intermission drafts between stages, and a `+200 CR` **MISSION ACCOMPLISHED** clear bounty
+- **Overdrive Protocols (`[OPS] PROTOCOLS`)** — toggle up to 4 pre-run risk modifiers (`Hyper-Hostiles`, `Glass Hull`, `Perma-Corrupt`, `Titan Bosses`) for Threat Rating `T1`–`T4` (`+25% CR` per tier). Automatically locked to `T0` on Daily Seeds for fairness
 
-`⚡ Move Speed` `❤ Max Health` `💥 Damage` `🔥 Fire Rate` `🚀 Bullet Speed` `🎯 Crit Chance` `🩸 Lifesteal`
+### 📖 combat codex, medals & build strip
+- **`[CDX] CODEX`** — tracks lifetime kills across all 7 enemies and 4 bosses, best combo, total grazes, and **8 unlockable Medals** (`Untouchable`, `Bullet Dancer`, `Architect's Bane`, `Signal Overdrive`, `Hydra Slayer`, `Corruption Walker`, `Apex Operator`, `Gauntlet Master`) paying one-time Credit bounties
+- **Post-Run Build Strip** — summarizes your Chassis, Mode/Threat, Prototype Build Mods, and Ascension chain below the Black-Box Debrief
 
-- **weapon synergies** *(tier 3+)* — stack Crit Chance on Laser to unlock **⚡ Piercing Overload**, Lifesteal during Rage for **🩸 Vampiric Rage**, or Fire Rate on Laser for **☢ Overcharged Beam**
-- **build mods** *(from level 3)* — pick a defining trait for the run: **☣️ Corrosive Rounds** (kills leave a corruption pulse, -10% damage), **🎱 Kinetic Overload** (25% ricochet chance on non-crits, -5% crit), or **💀 Glass Cannon Core** (+40% damage, -25% max HP)
+### ⚔️ arsenal & progression
+
+### weapons — cycle with `E` or select directly with `1` / `2` / `3` / `4`
+1. **Default Gun (`1`)** — `1.0×` base fire delay; hits apply a `4s` **PRIMED** lock-on marker
+2. **Shotgun / Spread (`2`)** — `1.35×` fire delay, 6-pellet burst in a 40° cone; point-blank pellets (`< 150px`) shatter incoming enemy bullets and apply heavy knockback
+3. **Piercing Laser (`3`)** — `1.25×` fire delay, high-velocity cyan (`#38D9F5`, `#F5B82E` on crit) bolt punching through 4–6 targets; detonates **PRIMED** marks for `1.6×` AoE shockwaves
+4. **Rail-Arc (`4`, Depot Unlock)** — heavy wall-piercing plasma beam that punches straight through destructible cover and leaves glowing decal streaks
+
+### in-run 3-card roguelite draft & 12 build mods
+kills and grazes grant XP. leveling up opens a **3-card randomized draft** across **Standard** (`+1` tier), **Overclocked** (`+2` tiers), and **Prototype** (`BUILD_MODS`, guaranteed every 3rd level) with **Rerolls (`[R]`)**:
+
+- **12 Prototype Build Mods** — `Corrosive Rounds`, `Kinetic Overload`, `Glass Cannon Core`, `Cryo Rounds`, `Tesla Arc`, `Orbital Drone`, `Corruption Siphon`, `Explosive Swap`, `Graze Nova`, `Vampire Shield`, `Rail Velocity`, and `Scrap Salvage`
+- **weapon synergies** *(tier 3+)* — **⚡ Piercing Overload**, **🩸 Vampiric Rage**, and **☢ Overcharged Beam**
 
 ### 🌳 ascension — three branching trees, three tiers deep
 every weapon has its own ascension line, unlocked at levels **10 → 20 → 30**:
@@ -125,41 +146,42 @@ every weapon has its own ascension line, unlocked at levels **10 → 20 → 30**
 each tree's "corrupt" branch gets stronger while you're standing inside a corruption zone — mixing your ascension path with arena hazards on purpose.
 
 ### 🪙 persistent meta-progression
-coins earned from wave completion and survival time carry over between runs, spendable in the **Upgrade Depot**:
+coins earned from waves, anomalies, and Credit Cells carry over between runs, spendable in the **Upgrade Depot**:
 
-`⚡ Fire Rate` `❤ Max HP` `💥 Damage` `🏃 Move Speed` `🚀 Bullet Speed` `🛡 Starting Ward` `🧲 Magnetism` `🔫 Loadout Swap`
+`[ROF] Fire Rate` `[HP+] Max HP` `[DMG] Damage` `[SPD] Move Speed` `[VEL] Bullet Speed` `[SHD] Starting Ward` `[MAG] Magnetism` `[LDT] Loadout Swap` `[RRL] Draft Rerolls` `[RLA] Rail-Arc Prototype`
 
 <br/>
 
 ## 👾 enemy bestiary
 
-*(Blood Orchid default palette; see Accessibility for Colorblind-Safe Palette & Shape-Only Enemy ID toggles)*
+*(Signal Zero default palette; see Accessibility for Colorblind-Safe Palette & Shape-Only Enemy ID toggles)*
 
 | type | look | behavior |
 |---|---|---|
-| **Normal** | 🟥 crimson square (`#CD1C18`) | standard rusher, balanced HP/speed |
-| **Rusher** | 🔺 deep crimson triangle (`#9B1313`) | fragile, incredibly fast, proximity melee |
-| **Fast** | 🔸 warm-glow triangle (`#FFA896`) | agile hit-and-run flanker |
-| **Ranged** | 🩷 magenta octagon (`#ED80E9`) | holds distance, LoS raycasting, orbital strafing |
-| **Spread** | 🛑 deep crimson pentagon (`#9B1313`) | fires a deadly 3-way bullet spread |
-| **Exploder** | 🟧 coral-red square (`#E66257`) | detonates on proximity, massive AoE + screen shake |
-| **Tank** | 🟣 electric-violet hexagon (`#9400D3`) | slow behemoth, 250% base HP, heavy melee |
+| **Normal** | 🟧 signal orange square (`#FF4D1A`) | standard rusher, balanced HP/speed |
+| **Rusher** | 🔺 crimson-rose triangle (`#FF2A5F`) | fragile, incredibly fast, proximity melee |
+| **Fast** | 🟨 phosphor amber triangle (`#F5B82E`) | agile hit-and-run flanker |
+| **Ranged** | 🟠 tangerine octagon (`#FF7A45`) | holds distance, LoS raycasting, orbital strafing |
+| **Spread** | 🟥 alert-red pentagon (`#E03A3E`) | fires a deadly 3-way bullet spread |
+| **Exploder** | 🟧 hazard-orange square (`#FF9F1C`) | detonates on proximity, massive AoE + screen shake |
+| **Tank** | ⬜ armored slate hexagon (`#94A3B8`) | slow behemoth, 250% base HP, heavy melee |
 
-### ☠️ boss encounters
-every 5th wave halts standard spawning for a three-phase fight, and death seeds a fresh corruption zone on the spot:
+### ☠️ 4 rotating boss archetypes
+every 5th wave halts standard spawning for a tier-scaled boss encounter (`650 HP` at Wave 5, escalating across Waves 10/15/20+):
 
-1. **Radial Hell** — expanding, interleaved bullet rings
-2. **Rest & Volley** — tracks the player with a targeted 3-round burst
-3. **Charge Dash** — telegraphed flash, then a hyper-speed dash to the player's last known position
+1. **Wave 5 — THE SENTINEL** — radial bullet rings, aimed volleys, and telegraphed charge dashes
+2. **Wave 10 — THE HYDRA** — twin cores linked by a lethal rotating crimson tether (dash through for **Super Graze**; killing one enrages the survivor)
+3. **Wave 15 — THE ARCHITECT** — materializes destructible barrier walls around the arena while firing 3-way volleys
+4. **Wave 20 — SIGNAL ZERO** — rotating spiral bullet corridors and `0.9s` telegraphed phase-teleports that seed corruption zones
 
 <br/>
 
 ## 🎵 procedural audio & haptics
 
-**zero audio files.** everything's synthesized live via the Web Audio API (`OscillatorNode`, `BiquadFilterNode`, `GainNode`):
+**zero audio files.** everything's synthesized live via the Web Audio API (`OscillatorNode`, `BiquadFilterNode`, `GainNode`, `DynamicsCompressorNode`):
 
-- **dynamic ambient bed** — detuned drones with a slow breathing LFO scaling with wave progress, enemy density, *and* live corruption-zone coverage, automatically suspended on tab hide and resumed on return
-- **SFX jitter & shared noise buffer** — randomized frequency sweeps on hit/shoot SFX to dodge auditory fatigue, reusing a single cached procedural white-noise `AudioBuffer`
+- **128 BPM reactive dark-synth sequencer** — lookahead-scheduled 3-layer industrial pulse (D-minor bass + kick, wave/combo hi-hats & snare, corruption-detuned cyber-arp lead, plus halftime Boss override) routed through a dynamic `BiquadFilterNode` that sweeps down to `380Hz` on pause/draft/transition and opens to `6500Hz` in combat (with dedicated Music toggle & volume slider)
+- **SFX jitter & shared noise buffer** — randomized frequency sweeps on hit/shoot/dash/graze/pickup SFX reusing a single cached procedural white-noise `AudioBuffer`
 - **hit-stop** — boss deaths and heavy explosions briefly freeze the physics accumulator and thud the camera, paired with 120ms-throttled mobile vibration
 
 <br/>
@@ -170,28 +192,34 @@ the menu keeps things clean — everything non-essential lives behind its own mo
 
 | button | opens |
 |---|---|
-| 🏆 | **Leaderboard** — local high scores |
-| 🛠 | **Upgrades** — the persistent Upgrade Depot |
-| ❓ | **How to Play** — objective, controls, weapons, upgrades |
-| ⚙ | **Accessibility** — shake intensity, text scale, shape ID, colorblind palette, mobile control mode |
-| 🔊 | mute toggle |
+| `[RANK] RECORDS` | **Leaderboard** — local high scores with Mode & Threat (`T1`–`T4`) badges |
+| `[MOD] DEPOT` | **Upgrades** — the persistent Upgrade Depot |
+| `[OPS] PROTOCOLS` | **Overdrive Protocols** — `T1`–`T4` risk modifiers & Credit multiplier |
+| `[CDX] CODEX` | **Combat Codex** — Bestiary intel, lifetime stats, and 8 Credit-bounty Medals |
+| `INTEL` | **How to Play** — objective, controls (desktop/mobile/gamepad), weapons, upgrades |
+| `CFG` | **Accessibility** — shake intensity, text scale, shape ID, colorblind palette, mobile mode, music |
+| `SFX` | mute toggle |
 
-plus a callsign field, a **DEPLOY** button, and a **Daily Challenge** toggle showing today's date, your streak, and a rolling history strip of past results.
+plus a callsign field, Launch Bay **Hangar** chassis selector, **DEPLOY** button, **Daily Seed** toggle (with streak & rolling history), and **Boss Rush** toggle.
 
 <br/>
 
 ## ⌨️ controls
 
-### desktop
-| action | key |
-|---|---|
-| move | `W` `A` `S` `D` |
-| aim | `mouse` or `arrow keys` *(arrows override mouse while held)* |
-| fire | `left click` or `space` |
-| cycle weapon | `E` or `Shift` |
-| select weapon directly | `1` (Gun) · `2` (Shotgun) · `3` (Laser) |
-| pause | `Esc` |
-| quit to menu | `Q` *(while paused)* |
+### desktop & gamepad
+| action | keyboard / mouse | gamepad |
+|---|---|---|
+| move | `W` `A` `S` `D` | `Left Stick` |
+| aim | `mouse` or `arrow keys` | `Right Stick` |
+| fire | `left click` or `space` | `RT` |
+| kinetic dash | `Shift` or `right click` | `LT` or `A` |
+| cycle weapon | `E` (or `1`–`4` direct) | `LB` / `RB` |
+| draft pick / reroll | `1`–`3` · `R` | `X` / `Y` / `B` · `Back` |
+| instant redeploy | `R` *(on Game Over)* | `A` |
+| pause | `Esc` | `Start` |
+| quit to menu | `Q` *(while paused)* | — |
+
+Dual-rumble haptics fire on damage, boss kills, and heavy crits (scaled by Accessibility Shake Intensity). Also ships as an **offline installable PWA** (`manifest.json` + `sw.js` + `icon.svg`).
 
 ### mobile
 | action | control |
@@ -200,30 +228,33 @@ plus a callsign field, a **DEPLOY** button, and a **Daily Challenge** toggle sho
 | aim | right half — floating directional stick *(±12° LOS aim-assist)* |
 | fire | `AUTO` mode auto-aims & fires when right thumb lifted *(drag right half to override)*; `TWIN` mode fires past 25% right-stick deflection |
 | aim mode toggle | `AUTO` / `TWIN` button *(top-right safe area)* |
+| kinetic dash | lower-right thumb-arc `DASH` button |
 | switch weapon | lower-right thumb-arc weapon button |
 | pause | `⏸` |
 | quit to menu | `⌂` *(while paused)* |
 
 <br/>
 
-## 🎨 design system — "blood orchid"
+## 🎨 design system — "signal zero"
 
-chili-spice reds fused with wisteria-bloom violets, applied across DOM *and* canvas rendering — not just the menu.
+matte carbon-slate plates paired with international signal orange, ice-steel cyan, and phosphor amber across DOM *and* canvas rendering — separating ally cyan projectiles from hot hostile silhouettes and toxic-lime hazards.
 
 | token | swatch | hex |
 |---|---|---|
-| void background | ⬛ | `#14040D` |
-| panel surface | 🟪 | `#2A0A1C` |
-| primary crimson | 🟥 | `#CD1C18` |
-| primary deep | 🟥 | `#9B1313` |
-| accent violet | 🟣 | `#9400D3` |
-| accent magenta | 🩷 | `#ED80E9` |
-| text highlight | ⬜ | `#D3D3FF` |
-| warm glow | 🟧 | `#FFA896` |
+| void background | ⬛ | `#0B0D10` |
+| panel surface | 🪨 | `#14181F` |
+| signal orange (primary / HP) | 🟧 | `#FF4D1A` |
+| deep orange | 🟥 | `#C9320B` |
+| ice-steel cyan (ally / laser / XP) | 🟦 | `#38D9F5` |
+| phosphor amber (crits / credits) | 🟨 | `#F5B82E` |
+| toxic lime (corruption zones) | 🟩 | `#A3E635` |
+| crimson-rose alert (boss) | 🚨 | `#FF2A5F` |
+| titanium white (text primary) | ⬜ | `#E8EEF2` |
+| muted slate | 🩶 | `#8B98A9` |
 
-typeset in **Cinzel** for display headings and **Barlow Condensed** for UI text, loaded via Google Fonts.
+typeset in **Chakra Petch** for display headings, **JetBrains Mono** for tabular telemetry, and **Barlow Condensed** for UI text, loaded via Google Fonts.
 
-> primary crimson runs low-contrast against the void by design — interactive labels default to white/highlight text instead of color-on-color, so nothing gets lost.
+> high-contrast titanium white text and crisp `1px` borders keep every interactive control legible over the matte `#0B0D10` void without relying on heavy blur or neon halos.
 
 **accessibility, built in, not bolted on:**
 
@@ -235,10 +266,11 @@ typeset in **Cinzel** for display headings and **Barlow Condensed** for UI text,
 - **reduced motion compliance** — hooks `prefers-reduced-motion` to auto-dampen shake, particles, and hit-stop flashes
 
 **other UI touches:**
-- glassmorphism overlays — `backdrop-filter: blur` + glowing borders across menu modals (kept off active in-game HUD buttons for 60fps mobile performance)
+- **Vector Tactical Cockpit** — chamfered architectural plates (`clip-path`), crisp `1px` borders, L-bracket corner accents, slanted segmented canvas HUD bars, a live animated delta-wing schematic menu backdrop, and zero live `backdrop-filter` blur
 - colorblind-friendly powerup glyphs (`+` health, `✦` XP, `◈` shield, `Ξ` triple shot, `»` speed boost, `✹` rage), independent of color
 - responsive docking — floating panels reparent into normal flow on small/landscape viewports
 - zero-cost dev HUD — backtick (`` ` ``) toggles a frametime/entity-count overlay, fully stripped from the loop when off
+- zero-dependency unit tests — run `node --test tests/engine.test.js` locally using Node's built-in test runner
 
 <br/>
 

@@ -6,47 +6,78 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#0B0D10" />
   <title>KritikShoot — Survival Shooter</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;500;600;700;800;900&family=Barlow+Condensed:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700&family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
 
-  <div id="startScreen" class="screen glass-panel active" role="main" aria-label="Start Screen">
-    <div class="screen__inner">
-      <button id="muteBtn" class="btn btn--mute" aria-label="Toggle Sound">🔊</button>
-      <button id="howToPlayBtn" class="btn btn--mute btn--howto" aria-label="How to Play">?</button>
-      <button id="accessibilityBtn" class="btn btn--mute btn--accessibility" aria-label="Accessibility Settings">⚙</button>
+  <div id="startScreen" class="screen tactical-launch active" role="main" aria-label="Start Screen">
+    <div class="utility-rail" aria-label="System Utilities">
+      <button id="muteBtn" class="btn btn--util" aria-label="Toggle Sound">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+        <span class="util-tag">SFX</span>
+      </button>
+      <button id="howToPlayBtn" class="btn btn--util" aria-label="How to Play">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 5 0c0 1.5-2.5 2-2.5 3.5"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+        <span class="util-tag">INTEL</span>
+      </button>
+      <button id="accessibilityBtn" class="btn btn--util" aria-label="Accessibility Settings">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+        <span class="util-tag">CFG</span>
+      </button>
+    </div>
+
+    <div class="screen__inner launch-bay">
       <div class="logo-lockup">
-        <span class="logo-sub">— SURVIVAL SHOOTER —</span>
-        <h1 class="logo-title">KritikShoot</h1>
-        <div class="logo-line"></div>
+        <span class="logo-sub">SYS // ARENA-01 // SIGNAL ZERO</span>
+        <h1 class="logo-title">KRITIKSHOOT</h1>
+        <div class="logo-accent-bar" aria-hidden="true"></div>
       </div>
+
       <div class="start-form">
-        <label for="nicknameInput" class="sr-only">Enter Nickname</label>
-        <input
-          type="text"
-          id="nicknameInput"
-          class="input-field"
-          placeholder="Enter callsign…"
-          maxlength="15"
-          autocomplete="off"
-          spellcheck="false"
-        />
+        <div id="rivalBanner" class="rival-banner hidden"></div>
+        <div class="hangar-wrap">
+          <div id="hangarSelector" class="hangar-selector" role="group" aria-label="Select Ship Chassis"></div>
+          <div id="chassisSpecs" class="chassis-specs"></div>
+        </div>
+        <div class="callsign-field">
+          <label for="nicknameInput" class="callsign-label">CALLSIGN //</label>
+          <input
+            type="text"
+            id="nicknameInput"
+            class="input-field"
+            placeholder="ENTER CALLSIGN..."
+            maxlength="15"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
         <button id="startBtn" class="btn btn--primary">
           <span class="btn__label">DEPLOY</span>
-          <span class="btn__glow"></span>
+          <svg class="btn__chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="square" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
         </button>
-        <div class="menu-utility-row">
-          <button id="leaderboardBtn" class="btn btn--menu-util" aria-haspopup="dialog">🏆 LEADERBOARD</button>
-          <button id="upgradesBtn" class="btn btn--menu-util" aria-haspopup="dialog">🛠 UPGRADES</button>
+        <div class="menu-utility-row menu-utility-row--2x2">
+          <button id="leaderboardBtn" class="btn btn--menu-util" aria-haspopup="dialog">[RANK] RECORDS</button>
+          <button id="upgradesBtn" class="btn btn--menu-util" aria-haspopup="dialog">[MOD] DEPOT</button>
+          <button id="protocolBtn" class="btn btn--menu-util" aria-haspopup="dialog">[OPS] PROTOCOLS <span id="protocolBadge" class="protocol-badge hidden">T0</span></button>
+          <button id="codexBtn" class="btn btn--menu-util" aria-haspopup="dialog">[CDX] CODEX</button>
         </div>
-        <label class="daily-toggle" for="dailyModeToggle">
-          <input type="checkbox" id="dailyModeToggle" />
-          <span class="daily-toggle__label">Daily Challenge <span id="dailyDateLabel" class="daily-toggle__date"></span></span>
-        </label>
+        <div class="mode-toggle-row">
+          <label class="daily-toggle" for="dailyModeToggle">
+            <input type="checkbox" id="dailyModeToggle" />
+            <span class="daily-toggle__label">DAILY SEED <span id="dailyDateLabel" class="daily-toggle__date"></span></span>
+          </label>
+          <label class="daily-toggle boss-rush-toggle" for="bossRushToggle">
+            <input type="checkbox" id="bossRushToggle" />
+            <span class="daily-toggle__label">BOSS RUSH</span>
+          </label>
+        </div>
         <div id="dailyHistoryStrip" class="daily-history"></div>
       </div>
     </div>
@@ -61,13 +92,23 @@
   </div>
 
   <div id="mobileControls" class="mobile-ui" aria-hidden="true">
+    <button id="dashBtn" class="btn btn--dash" aria-label="Dash">DASH</button>
     <button id="weaponBtn" class="btn btn--weapon" aria-label="Switch Weapon">GUN</button>
     <button id="mobileModeBtn" class="btn btn--mobile-mode" aria-label="Toggle Mobile Control Mode">AUTO</button>
-    <button id="pauseBtn" class="btn btn--pause" aria-label="Pause / Resume">⏸</button>
-    <button id="quitBtn"  class="btn btn--quit hidden" aria-label="Quit to Menu">⌂</button>
+    <button id="pauseBtn" class="btn btn--pause" aria-label="Pause / Resume">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><line x1="8" y1="5" x2="8" y2="19"/><line x1="16" y1="5" x2="16" y2="19"/></svg>
+    </button>
+    <button id="quitBtn"  class="btn btn--quit hidden" aria-label="Quit to Menu">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" aria-hidden="true"><path d="M9 21H5V3h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+    </button>
   </div>
 
-  <button id="weaponBtnPC" class="btn btn--weapon-pc" aria-label="Switch Weapon (E)">GUN</button>
+  <button id="weaponBtnPC" class="btn btn--weapon-pc" data-weapon="default" aria-label="Switch Weapon (E)">
+    <span class="wr-slot is-active" data-slot="default">[1] GUN</span>
+    <span class="wr-slot" data-slot="spread">[2] SHOT</span>
+    <span class="wr-slot" data-slot="laser">[3] LASER</span>
+    <span class="wr-slot hidden" data-slot="rail">[4] RAIL</span>
+  </button>
 
   <div
     id="levelUpScreen"
@@ -76,17 +117,13 @@
     aria-modal="true"
     aria-label="Level Up — Choose Upgrade"
   >
-    <div class="screen__inner screen__inner--compact">
-      <h2 class="screen__title">LEVEL UP</h2>
-      <p class="screen__subtitle">Select your upgrade, soldier.</p>
-      <div class="upgrade-grid" role="list">
-        <button class="btn btn--upgrade" data-type="speed"       role="listitem">⚡ Move Speed</button>
-        <button class="btn btn--upgrade" data-type="health"      role="listitem">❤ Max Health</button>
-        <button class="btn btn--upgrade" data-type="damage"      role="listitem">💥 Damage</button>
-        <button class="btn btn--upgrade" data-type="fireRate"    role="listitem">🔥 Fire Rate</button>
-        <button class="btn btn--upgrade" data-type="bulletSpeed" role="listitem">🚀 Bullet Speed</button>
-        <button class="btn btn--upgrade" data-type="critChance"  role="listitem">🎯 Crit Chance</button>
-        <button class="btn btn--upgrade" data-type="lifesteal"   role="listitem">🩸 Lifesteal</button>
+    <div class="screen__inner screen__inner--compact screen__inner--draft">
+      <div class="modal-header-strip">// LEVEL UP</div>
+      <h2 class="screen__title">SYSTEM UPGRADE</h2>
+      <p class="screen__subtitle">SELECT MODULE TO INSTALL</p>
+      <div id="draftGrid" class="upgrade-grid upgrade-grid--draft" role="list"></div>
+      <div class="draft-actions">
+        <button id="rerollDraftBtn" class="btn btn--secondary btn--reroll" type="button">REROLL [R] (1 LEFT)</button>
       </div>
     </div>
   </div>
@@ -99,7 +136,8 @@
     aria-label="How to Play"
   >
     <div class="screen__inner screen__inner--compact howto-inner">
-      <button id="instructionsCloseBtn" class="btn btn--close" aria-label="Close">✕</button>
+      <button id="instructionsCloseBtn" class="btn btn--close" aria-label="Close">X</button>
+      <div class="modal-header-strip">// TACTICAL INTEL</div>
       <h2 class="screen__title">HOW TO PLAY</h2>
 
       <div class="howto-content">
@@ -120,10 +158,21 @@
             <li><span class="howto-key">Arrows</span> — Aim (keyboard-only players; overrides mouse while held)</li>
             <li><span class="howto-key">Click</span> (hold to keep firing) — Shoot</li>
             <li><span class="howto-key">Space</span> — Shoot (toward aim, or nearest enemy)</li>
-            <li><span class="howto-key">E</span> / <span class="howto-key">Shift</span> — Cycle weapon</li>
+            <li><span class="howto-key">Shift</span> / <span class="howto-key">Right-Click</span> — Kinetic Dash (i-frames + Graze)</li>
+            <li><span class="howto-key">E</span> — Cycle weapon</li>
             <li><span class="howto-key">1</span> / <span class="howto-key">2</span> / <span class="howto-key">3</span> — Select Gun / Shotgun / Laser</li>
             <li><span class="howto-key">Esc</span> — Pause</li>
             <li><span class="howto-key">Q</span> — Quit to menu (while paused)</li>
+          </ul>
+        </section>
+
+        <section class="howto-section">
+          <h3 class="howto-heading">Gamepad / Controller</h3>
+          <ul class="howto-list">
+            <li><span class="howto-key">Left Stick</span> — Move &nbsp;|&nbsp; <span class="howto-key">Right Stick</span> — Aim</li>
+            <li><span class="howto-key">RT</span> — Fire &nbsp;|&nbsp; <span class="howto-key">LT / A</span> — Kinetic Dash</li>
+            <li><span class="howto-key">LB / RB</span> — Cycle Weapon &nbsp;|&nbsp; <span class="howto-key">Start</span> — Pause</li>
+            <li><span class="howto-key">X / Y / B</span> — Pick Draft Card 1/2/3 &nbsp;|&nbsp; <span class="howto-key">Back</span> — Reroll</li>
           </ul>
         </section>
 
@@ -133,26 +182,39 @@
             <li><span class="howto-key">Left Half</span> — Floating Move Stick (tilt for speed)</li>
             <li><span class="howto-key">Right Half</span> — Floating Aim Stick (auto-aims when released in AUTO)</li>
             <li><span class="howto-key">AUTO / TWIN</span> — Toggle Auto-Aim + Auto-Fire vs Manual Twin-Stick</li>
+            <li><span class="howto-key">DASH</span> button — Kinetic Dash (i-frames + Graze)</li>
             <li><span class="howto-key">Weapon</span> button — Cycle weapon</li>
-            <li><span class="howto-key">⏸</span> — Pause</li>
-            <li><span class="howto-key">⌂</span> — Quit to menu (while paused)</li>
+            <li><span class="howto-key">PAUSE</span> — Pause</li>
+            <li><span class="howto-key">QUIT</span> — Quit to menu (while paused)</li>
           </ul>
         </section>
 
         <section class="howto-section">
-          <h3 class="howto-heading">Weapons</h3>
+          <h3 class="howto-heading">Combat &amp; Pickups</h3>
           <p class="howto-text">
-            Cycle through three weapons: <strong>GUN</strong> → <strong>SHOTGUN</strong> → <strong>LASER</strong>,
-            each with its own spread, damage, and fire rate.
+            <strong>Kinetic Dash</strong> grants brief i-frames; dashing near or through bullets triggers
+            <strong>GRAZE</strong> (Overcharge +20% fire rate &amp; +10 XP). Defeated enemies drop physical
+            <strong>XP Shards</strong> and <strong>Credit Cells</strong> that build your <strong>Signal Combo</strong>
+            (1x → 8x) and auto-vacuum between waves.
           </p>
         </section>
 
         <section class="howto-section">
-          <h3 class="howto-heading">Upgrades</h3>
+          <h3 class="howto-heading">Weapons &amp; Swap Synergies</h3>
           <p class="howto-text">
-            Leveling up lets you pick one upgrade: Move Speed, Max Health, Damage,
-            Fire Rate, Bullet Speed, Crit Chance, or Lifesteal. Coins collected in
-            a run also unlock permanent upgrades in the persistent shop between runs.
+            <strong>[1] GUN</strong> applies a 4s <strong>PRIMED</strong> mark.
+            <strong>[2] SHOTGUN</strong> shatters enemy bullets at point-blank (&lt; 150px).
+            <strong>[3] LASER</strong> detonates <strong>PRIMED</strong> marks for 1.6x AoE shockwaves.
+            Unlock <strong>[4] RAIL-ARC</strong> in the Upgrade Depot to pierce destructible walls.
+          </p>
+        </section>
+
+        <section class="howto-section">
+          <h3 class="howto-heading">Upgrades &amp; Drafts</h3>
+          <p class="howto-text">
+            Leveling up presents a <strong>3-card draft</strong> across Standard, Overclocked (+2 tiers),
+            and Prototype Build Mods (with <strong>[R] Rerolls</strong>). Every 10 levels unlocks an
+            Ascension branch mod.
           </p>
         </section>
       </div>
@@ -167,7 +229,8 @@
     aria-label="Accessibility Settings"
   >
     <div class="screen__inner screen__inner--compact howto-inner">
-      <button id="accessibilityCloseBtn" class="btn btn--close" aria-label="Close">✕</button>
+      <button id="accessibilityCloseBtn" class="btn btn--close" aria-label="Close">X</button>
+      <div class="modal-header-strip">// SYSTEM CONFIG</div>
       <h2 class="screen__title">ACCESSIBILITY</h2>
 
       <div class="howto-content">
@@ -212,6 +275,18 @@
           </div>
           <p class="howto-text">Auto-Aim tracks &amp; fires automatically when your right thumb is lifted; drag right half to override. Twin-Stick requires manual right-stick aiming to fire.</p>
         </section>
+
+        <section class="howto-section">
+          <h3 class="howto-heading">Synth Music</h3>
+          <label class="a11y-row a11y-row--toggle">
+            <input type="checkbox" id="musicToggle" checked />
+            <span class="howto-text">Enable 128 BPM reactive dark-synth soundtrack</span>
+          </label>
+          <div class="a11y-row" style="margin-top: 6px;">
+            <input id="musicVolumeSlider" type="range" min="0" max="100" value="75" class="a11y-slider" aria-label="Music volume" />
+            <span id="musicVolumeValue" class="a11y-value">75%</span>
+          </div>
+        </section>
       </div>
     </div>
   </div>
@@ -224,7 +299,8 @@
     aria-label="Local Leaderboard"
   >
     <div class="screen__inner screen__inner--compact howto-inner">
-      <button id="leaderboardCloseBtn" class="btn btn--close" aria-label="Close">✕</button>
+      <button id="leaderboardCloseBtn" class="btn btn--close" aria-label="Close">X</button>
+      <div class="modal-header-strip">// FLIGHT RECORDS</div>
       <h2 class="screen__title">LEADERBOARD</h2>
       <div id="localLeaderboard" class="leaderboard" aria-label="Local Leaderboard"></div>
     </div>
@@ -238,8 +314,46 @@
     aria-label="Upgrade Depot"
   >
     <div class="screen__inner screen__inner--compact howto-inner">
-      <button id="upgradesCloseBtn" class="btn btn--close" aria-label="Close">✕</button>
+      <button id="upgradesCloseBtn" class="btn btn--close" aria-label="Close">X</button>
+      <div class="modal-header-strip">// UPGRADE DEPOT</div>
       <div id="coinShop" class="coin-shop" aria-label="Persistent Upgrade Shop"></div>
+    </div>
+  </div>
+
+  <div
+    id="protocolScreen"
+    class="screen screen--overlay glass-panel hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Overdrive Protocols"
+  >
+    <div class="screen__inner screen__inner--compact howto-inner">
+      <button id="protocolCloseBtn" class="btn btn--close" aria-label="Close">X</button>
+      <div class="modal-header-strip">// OVERDRIVE PROTOCOLS</div>
+      <h2 class="screen__title">THREAT MODIFIERS</h2>
+      <div id="protocolReadout" class="protocol-readout">THREAT T0 // +0% CR</div>
+      <p id="protocolDailyNotice" class="protocol-daily-notice hidden">DAILY SEED ACTIVE — PROTOCOLS LOCKED TO T0 FOR FAIRNESS</p>
+      <div id="protocolList" class="protocol-list"></div>
+    </div>
+  </div>
+
+  <div
+    id="codexScreen"
+    class="screen screen--overlay glass-panel hidden"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Combat Codex"
+  >
+    <div class="screen__inner screen__inner--compact screen__inner--codex howto-inner">
+      <button id="codexCloseBtn" class="btn btn--close" aria-label="Close">X</button>
+      <div class="modal-header-strip">// COMBAT CODEX</div>
+      <h2 class="screen__title">INTEL &amp; MEDALS</h2>
+      <div id="codexSummary" class="codex-summary"></div>
+      <div class="codex-tabs" role="tablist">
+        <button type="button" id="codexTabBestiary" class="btn codex-tab is-active" role="tab" aria-selected="true">BESTIARY</button>
+        <button type="button" id="codexTabMedals" class="btn codex-tab" role="tab" aria-selected="false">MEDALS</button>
+      </div>
+      <div id="codexContent" class="codex-content"></div>
     </div>
   </div>
 
@@ -250,17 +364,21 @@
     aria-modal="true"
     aria-label="Ascension — Choose your mod"
   >
-    <div class="screen__inner screen__inner--compact">
+    <div class="screen__inner screen__inner--compact screen__inner--draft">
+      <div class="modal-header-strip">// ASCENSION PROTOCOL</div>
       <h2 class="screen__title">ASCENSION</h2>
-      <p class="screen__subtitle">Choose your mod, soldier.</p>
+      <p class="screen__subtitle">SELECT BRANCH MOD</p>
       <div id="ascensionGrid" class="upgrade-grid upgrade-grid--ascension" role="list"></div>
     </div>
   </div>
 
   <div id="gameOverActions" class="game-over-actions hidden">
-    <button id="restartBtn" class="btn btn--danger" aria-label="Restart Mission">↩ Play Again</button>
-    <button id="copyResultBtn" class="btn btn--menu hidden" aria-label="Copy Daily Result">📋 Copy Result</button>
-    <button id="menuBtn"    class="btn btn--menu"   aria-label="Return to Main Menu">⌂ Main Menu</button>
+    <div class="debrief-actions">
+      <button id="restartBtn" class="btn btn--danger" aria-label="Restart Mission">REDEPLOY</button>
+      <button id="copyResultBtn" class="btn btn--menu hidden" aria-label="Copy Daily Result">COPY LOG</button>
+      <button id="challengeLinkBtn" class="btn btn--menu hidden" aria-label="Copy Rival Challenge Link">CHALLENGE LINK</button>
+      <button id="menuBtn"    class="btn btn--menu"   aria-label="Return to Main Menu">ABORT TO MENU</button>
+    </div>
   </div>
 
   <script src="./game.js" defer></script>
