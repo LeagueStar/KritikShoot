@@ -2,7 +2,7 @@
 
 A zero-dependency top-down arena shooter built with vanilla JavaScript, HTML5 Canvas 2D, and the Web Audio API.
 
-[Play Live](https://leaguestar.github.io/KritikShoot/) · Vanilla JS · [MIT License](./LICENSE)
+[Play Live](https://leaguestar.github.io/KritikShoot/) · Vanilla JS · [All Rights Reserved](./LICENSE)
 
 <!-- ![KritikShoot gameplay](./assets/preview.png) -->
 
@@ -71,4 +71,4 @@ To inspect frame timings and active entity counts at runtime, set `const DEBUG =
 
 ## License
 
-MIT © [LeagueStar](./LICENSE)
+All Rights Reserved © 2025-2026 [LeagueStar](./LICENSE). Official deployment: https://leaguestar.github.io/KritikShoot/

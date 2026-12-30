@@ -1824,6 +1824,33 @@ button:active {
   transform: translate(-50%, 0);
 }
 
+.mirror-notice {
+  position: fixed;
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 420;
+  padding: 5px 12px;
+  background: rgba(11, 13, 16, 0.92);
+  border: 1px solid rgba(245, 184, 46, 0.65);
+  border-left: 3px solid var(--col-amber);
+  color: var(--col-amber);
+  font-family: var(--font-mono);
+  font-size: calc(0.68rem * var(--text-scale));
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  white-space: nowrap;
+  max-width: 94vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mirror-notice a {
+  color: var(--col-cyan);
+  text-decoration: underline;
+  margin-left: 4px;
+}
+
 /* ── Post-Run Build Strip ───────────────────────────────────── */
 .build-strip {
   display: flex;

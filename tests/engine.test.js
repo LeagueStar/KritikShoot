@@ -1371,3 +1371,22 @@ describe("Combat Codex & Medals", () => {
     assert.equal(meta.getCoins(), 100);
   });
 });
+
+describe("Utils.checkOfficialDeployment allowlist", () => {
+  it("accepts leaguestar.github.io, localhost, 127.0.0.1, and empty file:// host, and flags unknown/framed hosts", () => {
+    for (const host of ["leaguestar.github.io", "LEAGUESTAR.GITHUB.IO", "localhost", "127.0.0.1", ""]) {
+      const res = Utils.checkOfficialDeployment(host, false);
+      assert.equal(res.allowed, true, `${host || "<file://>"} should be allowed`);
+      assert.equal(res.isUnofficialHost, false);
+      assert.equal(res.isFramed, false);
+    }
+
+    const unknown = Utils.checkOfficialDeployment("evil-mirror.example.com", false);
+    assert.equal(unknown.allowed, false);
+    assert.equal(unknown.isUnofficialHost, true);
+
+    const framed = Utils.checkOfficialDeployment("leaguestar.github.io", true);
+    assert.equal(framed.allowed, false);
+    assert.equal(framed.isFramed, true);
+  });
+});

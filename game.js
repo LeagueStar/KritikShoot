@@ -617,6 +617,18 @@ const Utils = {
 
   clamp(v, min, max) { return Math.max(min, Math.min(max, v)); },
 
+  ALLOWED_HOSTS: Object.freeze(["leaguestar.github.io", "localhost", "127.0.0.1", ""]),
+
+  checkOfficialDeployment(hostname, isFramed = false) {
+    const host = String(hostname || "").toLowerCase();
+    const isUnofficialHost = !Utils.ALLOWED_HOSTS.includes(host);
+    return {
+      allowed: !isUnofficialHost && !isFramed,
+      isUnofficialHost,
+      isFramed: !!isFramed,
+    };
+  },
+
     sweepCircle(x0, y0, x1, y1, cx, cy, combinedR) {
     const dx  = x1 - x0,  dy  = y1 - y0;
     const fx  = x0 - cx,  fy  = y0 - cy;
@@ -6130,6 +6142,9 @@ class UIManager {
       ctx.fillStyle = isWin ? "#38D9F5" : "#FF4D1A";
       ctx.font      = `700 ${Math.max(26, 46 * s)}px ${CONFIG.HUD_FONT_DISPLAY}`;
       ctx.fillText(isWin ? "MISSION ACCOMPLISHED" : "MISSION FAILED", cx, gy);
+      ctx.font      = `500 ${Math.max(10, 12 * s)}px ${CONFIG.HUD_FONT_MONO}`;
+      ctx.fillStyle = "rgba(139, 152, 169, 0.55)";
+      ctx.fillText("// BY LEAGUESTAR", cx, gy + 26 * s);
       ctx.textAlign = "left";
     }
 
@@ -6903,6 +6918,24 @@ class Game {
       }
     }
 
+    let isFramed = false;
+    try {
+      isFramed = window.self !== window.top;
+    } catch {
+      isFramed = true;
+    }
+    let host = "";
+    try { host = window.location.hostname || ""; } catch { host = "unknown"; }
+    const deployCheck = Utils.checkOfficialDeployment(host, isFramed);
+    this._isUnofficialMirror = !deployCheck.allowed;
+    if (this._isUnofficialMirror && typeof document !== "undefined") {
+      const bar = document.createElement("div");
+      bar.id = "mirrorNoticeBar";
+      bar.className = "mirror-notice";
+      bar.innerHTML = `UNOFFICIAL MIRROR DETECTED — <a href="https://leaguestar.github.io/KritikShoot/" target="_blank" rel="noopener noreferrer">PLAY OFFICIAL BUILD BY LEAGUESTAR</a>`;
+      document.body.appendChild(bar);
+    }
+
     this.bulletPool   = new ObjectPool(Bullet,   CONFIG.POOL_BULLETS);
     this.particlePool = new ObjectPool(Particle, CONFIG.POOL_PARTICLES);
     this.pickupPool   = new ObjectPool(Pickup,   200);
@@ -7294,6 +7327,14 @@ class Game {
     ctx.rotate(-Math.PI * 0.18 + Math.sin(t * 0.6) * 0.05);
     const activeChassisId = this.meta?.getSelectedChassis?.() || "viper";
     drawShipHull(ctx, activeChassisId, s, "rgba(20, 24, 31, 0.72)", "rgba(232, 238, 242, 0.55)", "rgba(56, 217, 245, 0.72)");
+    ctx.restore();
+
+    ctx.save();
+    ctx.font = `500 11px ${CONFIG.HUD_FONT_MONO}`;
+    ctx.fillStyle = "rgba(139, 152, 169, 0.45)";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "bottom";
+    ctx.fillText("KRITIKSHOOT // BY LEAGUESTAR — LEAGUESTAR.GITHUB.IO/KRITIKSHOOT", this.width - 18, this.height - 14);
     ctx.restore();
   }
 
@@ -8135,6 +8176,17 @@ class Game {
     }
 
     if (DEBUG && this._debugHudOn) this._drawDebugHud(ctx);
+
+    if (this._isUnofficialMirror) {
+      ctx.save();
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.font = `700 11px ${CONFIG.HUD_FONT_MONO}`;
+      ctx.fillStyle = "rgba(245, 184, 46, 0.24)";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      ctx.fillText("UNOFFICIAL MIRROR // OFFICIAL: LEAGUESTAR.GITHUB.IO/KRITIKSHOOT", this.cssWidth * 0.5, this.cssHeight - 36);
+      ctx.restore();
+    }
   }
 
   _drawBossDeathBursts(ctx) {
